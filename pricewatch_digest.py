@@ -1023,6 +1023,22 @@ def _chunk_text(text: str, limit: int) -> List[str]:
     return chunks
 
 
+def load_dotenv(path: str = ".env") -> None:
+    """純標準庫載入本機 .env（唔會覆蓋系統已設定嘅環境變數）。"""
+    if not os.path.isfile(path):
+        return
+    with open(path, "r", encoding="utf-8") as f:
+        for raw in f:
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k and k not in os.environ:
+                os.environ[k] = v
+
+
 def push_telegram(md_text: str, bot_token: str, chat_id: str) -> None:
     html_text = markdown_to_telegram_html(md_text)
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
@@ -1038,9 +1054,13 @@ def push_telegram(md_text: str, bot_token: str, chat_id: str) -> None:
         req = urllib.request.Request(
             url, data=payload, headers={"Content-Type": "application/json"}, method="POST"
         )
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            if resp.status >= 300:
-                raise RuntimeError(f"Telegram API HTTP {resp.status}")
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                if resp.status >= 300:
+                    raise RuntimeError(f"Telegram API HTTP {resp.status}")
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Telegram 推送失敗 (HTTP {exc.code}): {err_body}") from exc
 
 
 def push_discord(md_text: str, webhook_url: str) -> None:
@@ -1192,6 +1212,11 @@ def parse_args() -> argparse.Namespace:
         help="（可選）GitHub Pages 網址，會自動附喺推送訊息底部",
     )
     parser.add_argument(
+        "--test-telegram",
+        action="store_true",
+        help="發送一條測試訊息去 Telegram，驗證 TELEGRAM_BOT_TOKEN 與 TELEGRAM_CHAT_ID 是否正常",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="只印出總結，不推送至 Telegram / Discord / Email",
@@ -1200,7 +1225,22 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    load_dotenv()
     args = parse_args()
+
+    if args.test_telegram:
+        tg_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+        tg_chat = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+        if not tg_token or not tg_chat:
+            print("❌ 請先喺 .env 或環境變數設定 TELEGRAM_BOT_TOKEN 同 TELEGRAM_CHAT_ID", file=sys.stderr)
+            return 2
+        push_telegram(
+            "✅ **香港樓下超市精選 Bot 連線測試成功！**\n之後每日會自動為你推送減價精選。\n🌐 https://kcsolve.github.io/online-price-watch-last60days/",
+            tg_token,
+            tg_chat,
+        )
+        print("✅ 測試訊息已成功發送去 Telegram！", file=sys.stderr)
+        return 0
     stores = [s.strip().upper() for s in args.stores.split(",") if s.strip()]
     invalid = [s for s in stores if s not in STORE_LABELS]
     if invalid:
