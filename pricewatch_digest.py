@@ -95,12 +95,13 @@ class ProductAnalysis:
     effective_price: float
     offer: OfferInfo
 
-    # #4 獨市最平（對比第二平超市）
+    # #4 獨市最平（對比第二平超市）+ 全場各店折實價
     competitor_count: int = 0
     second_best_store: Optional[str] = None
     second_best_price: Optional[float] = None
     beat_second_amount: float = 0.0
     beat_second_pct: float = 0.0
+    all_store_prices: List[Tuple[str, float]] = field(default_factory=list)
 
     # #5 單位性價比
     unit: Optional[UnitInfo] = None
@@ -236,8 +237,25 @@ def normalize_text(s: str) -> str:
     return unicodedata.normalize("NFKC", s or "").strip()
 
 
+def _expand_offer_tiers(zh: str, en: str) -> List[Tuple[str, str]]:
+    """將以 `/` 分隔嘅多層優惠（如「買4件$106 / 買6件$150」）拆分成獨立優惠段逐一計價。"""
+    zh_parts = [p.strip() for p in re.split(r"\s*/\s*", zh) if p.strip()] if zh else []
+    en_parts = [p.strip() for p in re.split(r"\s*/\s*", en) if p.strip()] if en else []
+    if len(zh_parts) > 1 or len(en_parts) > 1:
+        if len(zh_parts) == len(en_parts):
+            return list(zip(zh_parts, en_parts))
+        pairs: List[Tuple[str, str]] = []
+        max_len = max(len(zh_parts), len(en_parts))
+        for i in range(max_len):
+            zp = zh_parts[i] if i < len(zh_parts) else (zh_parts[-1] if zh_parts else "")
+            ep = en_parts[i] if i < len(en_parts) else (en_parts[-1] if en_parts else "")
+            pairs.append((zp, ep))
+        return pairs
+    return [(zh, en)]
+
+
 def parse_best_offer(shelf_price: float, offers_for_store: List[Dict[str, Any]]) -> OfferInfo:
-    """解析單一超市嘅所有優惠，計算最低折實單價及標記買一送一／贈品。"""
+    """解析單一超市嘅所有優惠（含 `/` 多層階梯優惠），計算最低折實單價及標記買一送一／贈品。"""
     best = OfferInfo(
         effective_price=shelf_price,
         min_qty=1,
@@ -247,9 +265,15 @@ def parse_best_offer(shelf_price: float, offers_for_store: List[Dict[str, Any]])
         is_gift_or_bogo=False,
     )
 
+    tiers: List[Tuple[str, str]] = []
     for o in offers_for_store:
         zh = normalize_text(o.get("zh-Hant", ""))
         en = normalize_text(o.get("en", ""))
+        if not zh and not en:
+            continue
+        tiers.extend(_expand_offer_tiers(zh, en))
+
+    for zh, en in tiers:
         if not zh and not en:
             continue
 
@@ -355,9 +379,12 @@ def parse_best_offer(shelf_price: float, offers_for_store: List[Dict[str, Any]])
 
         # 確保折實價唔會因為異常文字大過原價
         eff = min(shelf_price, round(eff, 2))
-        if (eff < best.effective_price) or (
-            eff == best.effective_price and is_gift_or_bogo and not best.is_gift_or_bogo
-        ) or (best.kind == "none" and (zh or en)):
+        if (
+            (eff < best.effective_price)
+            or (eff == best.effective_price and qty < best.min_qty)
+            or (eff == best.effective_price and is_gift_or_bogo and not best.is_gift_or_bogo)
+            or (best.kind == "none" and (zh or en))
+        ):
             best = OfferInfo(
                 effective_price=eff,
                 min_qty=qty,
@@ -407,7 +434,34 @@ def parse_unit_info(name_zh: str, name_en: str) -> Optional[UnitInfo]:
             if val > 0:
                 return _normalize_metric(val, raw_u)
 
-    # 3) Count-based units (rolls, eggs, slices, packs, cans, pieces)
+    # 3) Multipack count-based units (e.g. "50支 x 3", "80片 x 3", "3 x 12卷", "80pcs x 3")
+    zh_count_units = "卷|隻|片|包|罐|支|粒|條|盒|個"
+    m_mc1 = re.search(rf"(\d+)\s*({zh_count_units})裝?\s*[xX\*×]\s*(\d+)", zh)
+    if m_mc1:
+        val, label, mult = float(m_mc1.group(1)), m_mc1.group(2), float(m_mc1.group(3))
+        if val > 0 and mult > 0:
+            return UnitInfo(quantity=val * mult, unit_type=label, display_label=f"每{label}")
+
+    m_mc2 = re.search(rf"(\d+)\s*[xX\*×]\s*(\d+)\s*({zh_count_units})", zh)
+    if m_mc2:
+        mult, val, label = float(m_mc2.group(1)), float(m_mc2.group(2)), m_mc2.group(3)
+        if val > 0 and mult > 0:
+            return UnitInfo(quantity=val * mult, unit_type=label, display_label=f"每{label}")
+
+    en_multi_count = [
+        (r"(\d+)\s*rolls?\s*[xX\*×]\s*(\d+)", "卷"),
+        (r"(\d+)\s*[xX\*×]\s*(\d+)\s*rolls?\b", "卷"),
+        (r"(\d+)\s*slices?\s*[xX\*×]\s*(\d+)", "片"),
+        (r"(\d+)\s*(?:pcs?|pieces?|sheets?|'s)\s*[xX\*×]\s*(\d+)", "件"),
+    ]
+    for pat, label in en_multi_count:
+        m_emc = re.search(pat, en, re.I)
+        if m_emc:
+            a, b = float(m_emc.group(1)), float(m_emc.group(2))
+            if a > 0 and b > 0:
+                return UnitInfo(quantity=a * b, unit_type=label, display_label=f"每{label}")
+
+    # 4) Single count-based units (rolls, eggs, slices, packs, cans, pieces)
     zh_count_map = [
         (r"(\d+)\s*卷", "卷"),
         (r"(\d+)\s*隻", "隻"),
@@ -555,7 +609,12 @@ def analyze_store(
             offer=offer,
         )
 
-        # ---- #4 獨市平：對比全場第二平超市 ----
+        # ---- #4 獨市平：對比全場第二平超市 + 記錄所有超市折實價 ----
+        all_sp = sorted(
+            [(sc, v[1].effective_price) for sc, v in store_prices.items()],
+            key=lambda x: (x[1], 0 if x[0] == target_store else 1),
+        )
+        pa.all_store_prices = all_sp
         others = [(sc, v[1].effective_price) for sc, v in store_prices.items() if sc != target_store]
         pa.competitor_count = len(others)
         if others:
@@ -675,52 +734,85 @@ def analyze_store(
         pa.score = round(score, 2)
         pa.tags = tags
 
-    # 分組精選榜單
-    top_overall = sorted(
-        [a for a in analyses if not a.is_fake_promo and a.score >= 25.0],
-        key=lambda x: x.score,
-        reverse=True,
+    def _diversify(
+        items: List[ProductAnalysis],
+        max_same_price: int = 1,
+        max_same_brand_cat: int = 2,
+    ) -> List[ProductAnalysis]:
+        """避免同品牌同細類嘅唔同口味／尺碼連續洗版，保持精選榜多樣性。"""
+        seen_price: Dict[Tuple[str, str, float], int] = {}
+        seen_bc: Dict[Tuple[str, str], int] = {}
+        result_list: List[ProductAnalysis] = []
+        for a in items:
+            b_key = (a.brand or a.name[:4]).lower()
+            c_key = a.cat3 or a.cat2 or a.cat1
+            pk = (b_key, c_key, round(a.effective_price, 1))
+            bc = (b_key, c_key)
+            if seen_price.get(pk, 0) >= max_same_price:
+                continue
+            if seen_bc.get(bc, 0) >= max_same_brand_cat:
+                continue
+            seen_price[pk] = seen_price.get(pk, 0) + 1
+            seen_bc[bc] = seen_bc.get(bc, 0) + 1
+            result_list.append(a)
+        return result_list
+
+    # 分組精選榜單（去重防洗版）
+    top_overall = _diversify(
+        sorted(
+            [a for a in analyses if not a.is_fake_promo and a.score >= 25.0],
+            key=lambda x: x.score,
+            reverse=True,
+        )
     )
 
-    hist_lows = sorted(
-        [
-            a
-            for a in analyses
-            if a.is_hist_low
-            and a.hist_median is not None
-            and (a.hist_median - a.effective_price) >= min_savings
-        ],
-        key=lambda x: (x.vs_hist_median_pct, (x.hist_median or 0) - x.effective_price),
-        reverse=True,
+    hist_lows = _diversify(
+        sorted(
+            [
+                a
+                for a in analyses
+                if a.is_hist_low
+                and a.hist_median is not None
+                and (a.hist_median - a.effective_price) >= min_savings
+            ],
+            key=lambda x: (x.vs_hist_median_pct, (x.hist_median or 0) - x.effective_price),
+            reverse=True,
+        )
     )
 
-    unique_cheapest = sorted(
-        [
-            a
-            for a in analyses
-            if a.beat_second_amount >= min_savings and a.beat_second_pct >= 12.0 and not a.is_fake_promo
-        ],
-        key=lambda x: (x.beat_second_pct, x.beat_second_amount),
-        reverse=True,
+    unique_cheapest = _diversify(
+        sorted(
+            [
+                a
+                for a in analyses
+                if a.beat_second_amount >= min_savings and a.beat_second_pct >= 12.0 and not a.is_fake_promo
+            ],
+            key=lambda x: (x.beat_second_pct, x.beat_second_amount),
+            reverse=True,
+        )
     )
 
-    unit_champs = sorted(
-        [
-            a
-            for a in analyses
-            if a.cat_unit_rank == 1
-            and a.cat_unit_total >= 4
-            and a.unit_vs_median_pct >= 25.0
-            and not a.is_fake_promo
-        ],
-        key=lambda x: (x.unit_vs_median_pct, x.score),
-        reverse=True,
+    unit_champs = _diversify(
+        sorted(
+            [
+                a
+                for a in analyses
+                if a.cat_unit_rank == 1
+                and a.cat_unit_total >= 4
+                and a.unit_vs_median_pct >= 25.0
+                and not a.is_fake_promo
+            ],
+            key=lambda x: (x.unit_vs_median_pct, x.score),
+            reverse=True,
+        )
     )
 
-    bogo_gifts = sorted(
-        [a for a in analyses if a.offer.is_gift_or_bogo and not a.is_fake_promo],
-        key=lambda x: (x.offer.kind == "bogo", x.score),
-        reverse=True,
+    bogo_gifts = _diversify(
+        sorted(
+            [a for a in analyses if a.offer.is_gift_or_bogo and not a.is_fake_promo],
+            key=lambda x: (x.offer.kind == "bogo", x.score),
+            reverse=True,
+        )
     )
 
     fake_promos = sorted(
@@ -734,6 +826,7 @@ def analyze_store(
         "store_label": STORE_LABELS.get(target_store, target_store),
         "total_products": len(analyses),
         "history_snapshot_count": len(snapshots),
+        "all_analyses": analyses,
         "top_overall": top_overall,
         "hist_lows": hist_lows,
         "unique_cheapest": unique_cheapest,
@@ -750,6 +843,12 @@ def analyze_store(
 
 def _fmt_price_line(pa: ProductAnalysis) -> str:
     if pa.offer.raw_zh and pa.effective_price < pa.shelf_price:
+        if pa.offer.min_qty > 1:
+            total_bundle = pa.effective_price * pa.offer.min_qty
+            return (
+                f"平均 **${pa.effective_price:.1f}/件**"
+                f"（需買{pa.offer.min_qty}件共${total_bundle:.1f}｜原價 ${pa.shelf_price:.1f}｜{pa.offer.raw_zh}）"
+            )
         return f"折實 **${pa.effective_price:.1f}**（原價 ${pa.shelf_price:.1f}｜{pa.offer.raw_zh}）"
     if pa.offer.raw_zh:
         return f"**${pa.effective_price:.1f}**（{pa.offer.raw_zh}）"
