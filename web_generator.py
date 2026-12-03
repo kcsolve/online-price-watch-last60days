@@ -226,28 +226,6 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       color: #fff;
       box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14);
     }}
-    .stats-grid {{
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-      gap: 10px;
-      margin-bottom: 14px;
-    }}
-    .stat-card {{
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 12px 14px;
-      box-shadow: var(--shadow);
-    }}
-    .stat-label {{
-      font-size: 0.78rem;
-      color: var(--muted);
-    }}
-    .stat-val {{
-      font-size: 1.35rem;
-      font-weight: 800;
-      margin-top: 2px;
-    }}
     .controls {{
       background: var(--surface);
       border: 1px solid var(--border);
@@ -413,8 +391,6 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       <div class="store-bar" id="store-bar"></div>
     </header>
 
-    <section class="stats-grid" id="stats-grid"></section>
-
     <section class="controls">
       <div class="tabs" id="tab-bar"></div>
       <div class="filter-row">
@@ -492,20 +468,6 @@ def render_static_html(payload: Dict[str, Any]) -> str:
         DATA.history_snapshot_count > 0
           ? `🕰️ 已對比過去 ${{DATA.history_days}} 日（${{DATA.history_snapshot_count}} 個官方歷史快照）`
           : `⚡ 即時格價模式（未載入歷史快照）`;
-
-      const stats = [
-        {{ label: "🔥 破歷史低價", val: st.stats.hist_lows }},
-        {{ label: "🏆 獨市最平", val: st.stats.unique_cheapest }},
-        {{ label: "⚖️ 單位性價比冠軍", val: st.stats.unit_champs }},
-        {{ label: "🎁 買一送一／贈品", val: st.stats.bogo_gifts }},
-        {{ label: "⚠️ 偵測假減價（防伏）", val: st.stats.fake_promos }},
-      ];
-      document.getElementById("stats-grid").innerHTML = stats.map(s => `
-        <div class="stat-card">
-          <div class="stat-label">${{s.label}}</div>
-          <div class="stat-val">${{s.val}}</div>
-        </div>
-      `).join("");
     }}
 
     function renderTabs(st) {{

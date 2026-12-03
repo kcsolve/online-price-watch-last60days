@@ -1,6 +1,11 @@
 name: Daily Supermarket Deals & GitHub Pages
 
 on:
+  push:
+    branches: ["main"]
+    paths:
+      - "web_generator.py"
+      - "pricewatch_digest.py"
   schedule:
     # 每日香港時間 13:30 (UTC 05:30)，喺消委會每日更新數據後自動推送並更新網頁
     - cron: "30 5 * * *"
@@ -55,7 +60,12 @@ jobs:
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
-        run: python3 pricewatch_digest.py --web-all-stores
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            python3 pricewatch_digest.py --web-all-stores --dry-run
+          else
+            python3 pricewatch_digest.py --web-all-stores
+          fi
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3
