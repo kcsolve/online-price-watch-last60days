@@ -1,2 +1,6 @@
-# Ignore output of scraper
+# Ignore output of scraper & generated static site
 data.sqlite
+site/
+__pycache__/
+*.pyc
+.env
