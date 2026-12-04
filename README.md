@@ -34,7 +34,9 @@ python3 pricewatch_digest.py --stores PARKNSHOP --output-html site/index.html --
 
 ## 免費自動化部署（GitHub Actions + GitHub Pages）
 
-本專案已內置 [.github/workflows/daily_deals.yml](.github/workflows/daily_deals.yml)，預設每日香港時間 **13:30** 自動更新網頁並發送推送：
+本專案已內置 [.github/workflows/daily_deals.yml](.github/workflows/daily_deals.yml)，預設排程如下：
+- **每日 11:30 HKT**：靜音刷新 GitHub Pages 靜態網頁（唔發通知）
+- **每日 17:30 HKT**：刷新網頁並發送 Telegram / Discord / Email 推送（放工掃貨前，且覆蓋 80%+ 消委會更新時間）
 
 ### 步驟 1：開啟 GitHub Pages（唔使租 server）
 1. Push 程式碼到 GitHub。

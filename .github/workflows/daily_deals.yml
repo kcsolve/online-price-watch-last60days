@@ -7,8 +7,10 @@ on:
       - "web_generator.py"
       - "pricewatch_digest.py"
   schedule:
-    # 每日香港時間 13:30 (UTC 05:30)，喺消委會每日更新數據後自動推送並更新網頁
-    - cron: "30 5 * * *"
+    # 每日香港時間 11:30 (UTC 03:30)：靜音更新 GitHub Pages 網頁（唔發通知）
+    - cron: "30 3 * * *"
+    # 每日香港時間 17:30 (UTC 09:30)：更新網頁並發送 Telegram / Discord / Email 推送
+    - cron: "30 9 * * *"
   workflow_dispatch:
     inputs:
       stores:
@@ -61,7 +63,7 @@ jobs:
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event.schedule }}" = "30 3 * * *" ]; then
             python3 pricewatch_digest.py --web-all-stores --dry-run
           else
             python3 pricewatch_digest.py --web-all-stores
