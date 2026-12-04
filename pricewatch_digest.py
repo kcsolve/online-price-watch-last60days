@@ -841,128 +841,125 @@ def analyze_store(
 # ---------------------------------------------------------------------------
 
 
+def _fmt_num(v: float) -> str:
+    """$10.0 -> $10, $18.9 -> $18.9，減少小數點雜訊。"""
+    s = f"{v:.1f}"
+    return s[:-2] if s.endswith(".0") else s
+
+
+def _short_name(pa: ProductAnalysis, max_len: int = 28) -> str:
+    """若品名已含中文，精簡冗長英文副標並保留容量／重量，令手機版一行睇得清楚。"""
+    name = pa.display_name
+    cleaned = re.sub(r"\s*\([A-Za-z0-9\s.,'/-]+\)", "", name).strip()
+    # 若本身有中文字，移除夾雜嘅長英文單詞（3個字母以上、非品牌頭段）保留重量與規格
+    if re.search(r"[\u4e00-\u9fff]{3,}", cleaned):
+        cleaned = re.sub(r"\s+[A-Za-z][A-Za-z'&-]{2,}(?:\s+[A-Za-z][A-Za-z'&-]{2,})*", "", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" -")
+    if len(cleaned) > max_len:
+        return cleaned[: max_len - 1].rstrip() + "…"
+    return cleaned
+
+
 def _fmt_price_line(pa: ProductAnalysis) -> str:
+    eff = _fmt_num(pa.effective_price)
+    shelf = _fmt_num(pa.shelf_price)
     if pa.offer.raw_zh and pa.effective_price < pa.shelf_price:
+        if pa.offer.kind == "bogo":
+            return f"**${eff}/件**（{pa.offer.raw_zh}，原${shelf}）"
         if pa.offer.min_qty > 1:
-            total_bundle = pa.effective_price * pa.offer.min_qty
-            return (
-                f"平均 **${pa.effective_price:.1f}/件**"
-                f"（需買{pa.offer.min_qty}件共${total_bundle:.1f}｜原價 ${pa.shelf_price:.1f}｜{pa.offer.raw_zh}）"
-            )
-        return f"折實 **${pa.effective_price:.1f}**（原價 ${pa.shelf_price:.1f}｜{pa.offer.raw_zh}）"
+            total_b = _fmt_num(pa.effective_price * pa.offer.min_qty)
+            return f"**${eff}/件**（買{pa.offer.min_qty}件共${total_b}，原${shelf}）"
+        return f"**${eff}**（原${shelf}，{pa.offer.raw_zh}）"
     if pa.offer.raw_zh:
-        return f"**${pa.effective_price:.1f}**（{pa.offer.raw_zh}）"
-    return f"**${pa.effective_price:.1f}**"
+        return f"**${eff}**（{pa.offer.raw_zh}）"
+    return f"**${eff}**"
 
 
-def _fmt_reasons(pa: ProductAnalysis) -> str:
+def _fmt_compact_reasons(pa: ProductAnalysis) -> str:
     parts: List[str] = []
     if pa.is_hist_low and pa.hist_median:
-        parts.append(f"🔥破歷史低價（平時中位 ${pa.hist_median:.1f}，低 {pa.vs_hist_median_pct:.0f}%）")
-    elif pa.hist_median and pa.vs_hist_median_pct >= 10:
-        parts.append(f"📉低過平時 {pa.vs_hist_median_pct:.0f}%（中位 ${pa.hist_median:.1f}）")
+        parts.append(f"🔥新低 -{pa.vs_hist_median_pct:.0f}%")
+    elif pa.hist_median and pa.vs_hist_median_pct >= 12:
+        parts.append(f"📉平過平時 -{pa.vs_hist_median_pct:.0f}%")
 
-    if pa.beat_second_amount > 0 and pa.second_best_store and pa.second_best_price:
+    if pa.beat_second_amount >= 2.0 and pa.second_best_store:
         s2 = STORE_LABELS.get(pa.second_best_store, pa.second_best_store)
-        parts.append(
-            f"🏆贏第2平{s2}(${pa.second_best_price:.1f}) 慳${pa.beat_second_amount:.1f} (-{pa.beat_second_pct:.0f}%)"
-        )
+        parts.append(f"🏆贏{s2} ${_fmt_num(pa.beat_second_amount)}")
 
-    if pa.unit and pa.unit_price is not None:
-        u_txt = f"⚖️${pa.unit_price:.2f}/{pa.unit.display_label.replace('每', '')}"
-        if pa.cat_unit_rank == 1 and pa.cat_unit_total >= 4:
-            u_txt += f"（同類#{pa.cat_unit_rank}/{pa.cat_unit_total}冠軍）"
-        elif pa.unit_vs_median_pct >= 15 and pa.cat_unit_total >= 4:
-            u_txt += f"（平過同類 {pa.unit_vs_median_pct:.0f}%）"
-        parts.append(u_txt)
+    if pa.cat_unit_rank == 1 and pa.cat_unit_total >= 4 and pa.unit:
+        parts.append("⚖️同類最平")
 
-    return " ｜ ".join(parts)
+    return " · ".join(parts[:3])
 
 
 def format_markdown_report(
     result: Dict[str, Any],
-    top_n: int = 8,
-    section_n: int = 5,
+    top_n: int = 5,
+    section_n: int = 3,
     history_days: int = 90,
     history_note: Optional[str] = None,
     pages_url: Optional[str] = None,
+    include_pages_line: bool = True,
 ) -> str:
-    today_str = dt.date.today().strftime("%Y-%m-%d")
+    today_str = dt.date.today().strftime("%m/%d")
     label = result["store_label"]
+    shown_codes = set()
     lines: List[str] = []
-    lines.append(f"🛒 **【{label}】每日樓下超市精選 ({today_str})**")
-    meta_line = f"掃描 {result['total_products']} 件貨品"
-    if result["history_snapshot_count"] > 0:
-        meta_line += f" ｜ 已對比過去 {history_days} 日共 {result['history_snapshot_count']} 個官方歷史快照"
-    elif history_note:
-        meta_line += f" ｜ {history_note}"
-    lines.append(meta_line)
+
+    lines.append(f"🛒 **【{label}】今日必買速報 ({today_str})**")
     lines.append("")
 
-    # 1) 綜合必掃 Top N
-    lines.append(f"⭐ **今日【{label}】必掃總精選 Top {min(top_n, len(result['top_overall']))}**")
-    if not result["top_overall"]:
-        lines.append("（今日未有達高分門檻嘅綜合精選）")
+    # 1) ⭐ 今日必掃 Top N（精簡 2-3 行、無重複字眼）
+    top_items = result["top_overall"][:top_n]
+    lines.append(f"⭐ **必掃 Top {len(top_items)}**")
+    if not top_items:
+        lines.append("（今日未有達高分門檻嘅精選）")
     else:
-        for i, pa in enumerate(result["top_overall"][:top_n], 1):
-            lines.append(f"{i}. **{pa.display_name}**")
-            lines.append(f"   💰 {_fmt_price_line(pa)}")
-            reason = _fmt_reasons(pa)
+        for i, pa in enumerate(top_items, 1):
+            shown_codes.add(pa.code)
+            lines.append(f"{i}. **{_short_name(pa)}**")
+            reason = _fmt_compact_reasons(pa)
+            detail = f"   {_fmt_price_line(pa)}"
             if reason:
-                lines.append(f"   📌 {reason}")
+                detail += f"\n   {reason}"
+            lines.append(detail)
     lines.append("")
 
-    # 2) #3 歷史低價
-    if result["hist_lows"]:
-        lines.append(f"🔥 **破歷史低價精選（過去 {history_days} 日新低，已剔除假減價）**")
-        for pa in result["hist_lows"][:section_n]:
-            lines.append(
-                f"• {pa.display_name} — {_fmt_price_line(pa)}｜平時中位 ${pa.hist_median:.1f} (-{pa.vs_hist_median_pct:.0f}%)"
-            )
-        lines.append("")
-
-    # 3) #4 獨市最平
-    if result["unique_cheapest"]:
-        lines.append("🏆 **獨市最平（贏全場第二平超市最多）**")
-        for pa in result["unique_cheapest"][:section_n]:
+    # 2) 🏆 其他獨市最平（不與上面重複）
+    extra_unique = [a for a in result["unique_cheapest"] if a.code not in shown_codes][:section_n]
+    if extra_unique:
+        lines.append("🏆 **獨市平貨**")
+        for pa in extra_unique:
+            shown_codes.add(pa.code)
             s2 = STORE_LABELS.get(pa.second_best_store or "", pa.second_best_store or "")
             lines.append(
-                f"• {pa.display_name} — {_fmt_price_line(pa)}｜平過第2平 {s2}(${pa.second_best_price:.1f}) ${pa.beat_second_amount:.1f} (-{pa.beat_second_pct:.0f}%)"
+                f"• {_short_name(pa, 24)} — {_fmt_price_line(pa)} · 贏{s2} ${_fmt_num(pa.beat_second_amount)}"
             )
         lines.append("")
 
-    # 4) #5 單位性價比王
-    if result["unit_champs"]:
-        lines.append("⚖️ **同類單位性價比冠軍（按每100g/100ml/卷計）**")
-        for pa in result["unit_champs"][:section_n]:
-            u_lbl = pa.unit.display_label.replace("每", "") if pa.unit else ""
-            lines.append(
-                f"• [{pa.cat3 or pa.cat2}] {pa.display_name} — ${pa.unit_price:.2f}/{u_lbl}（比同類中位平 {pa.unit_vs_median_pct:.0f}%，折實 ${pa.effective_price:.1f}）"
-            )
+    # 3) 🎁 買一送一／贈品（不與上面重複）
+    extra_bogo = [a for a in result["bogo_gifts"] if a.code not in shown_codes][:section_n]
+    if extra_bogo:
+        lines.append("🎁 **買一送一／贈品**")
+        for pa in extra_bogo:
+            shown_codes.add(pa.code)
+            lines.append(f"• {_short_name(pa, 24)} — {_fmt_price_line(pa)}")
         lines.append("")
 
-    # 5) 買一送一 / 大贈送
-    if result["bogo_gifts"]:
-        lines.append("🎁 **買一送一／大贈送精選**")
-        for pa in result["bogo_gifts"][:section_n]:
-            lines.append(f"• {pa.display_name} — {_fmt_price_line(pa)}")
-        lines.append("")
-
-    # 6) 防伏提示（假減價）
+    # 4) 底部一行摘要（防伏計數 + 歷史天數）
+    footer_bits: List[str] = []
     if result["fake_promos"]:
-        samples = [
-            (a.display_name[:26] + "…") if len(a.display_name) > 26 else a.display_name
-            for a in result["fake_promos"][:3]
-        ]
-        sample_names = "、".join(samples)
-        lines.append(
-            f"⚠️ **今日防伏提示**：發現 {len(result['fake_promos'])} 件標有優惠但折實價仍 ≥ 過去 {history_days} 日中位價（例：{sample_names}），已自動剔出推薦榜。"
-        )
-        lines.append("")
+        footer_bits.append(f"⚠️ 已過濾 {len(result['fake_promos'])} 件假減價")
+    if result["history_snapshot_count"] > 0:
+        footer_bits.append(f"已對比 {history_days} 日歷史價")
+    elif history_note:
+        footer_bits.append(history_note)
+    if footer_bits:
+        lines.append(" ｜ ".join(footer_bits))
 
-    if pages_url:
-        lines.append(f"🌐 完整互動版網頁（可切換全部 9 間超市及搜尋）：{pages_url}")
-    lines.append("資料來源：消委會「網上價格一覽通」開放數據 & data.gov.hk（零儲存即時運算）")
+    if pages_url and include_pages_line:
+        lines.append(f"🌐 睇全部 9 間超市・全店查價・掃貨清單：{pages_url}")
+
     return "\n".join(lines)
 
 
@@ -1039,18 +1036,30 @@ def load_dotenv(path: str = ".env") -> None:
                 os.environ[k] = v
 
 
-def push_telegram(md_text: str, bot_token: str, chat_id: str) -> None:
+def push_telegram(
+    md_text: str,
+    bot_token: str,
+    chat_id: str,
+    pages_url: Optional[str] = None,
+) -> None:
     html_text = markdown_to_telegram_html(md_text)
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-    for chunk in _chunk_text(html_text, 3900):
-        payload = json.dumps(
-            {
-                "chat_id": chat_id,
-                "text": chunk,
-                "parse_mode": "HTML",
-                "disable_web_page_preview": True,
+    chunks = _chunk_text(html_text, 3900)
+    for idx, chunk in enumerate(chunks):
+        body: Dict[str, Any] = {
+            "chat_id": chat_id,
+            "text": chunk,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        }
+        # 喺最後一段附上原生互動按鈕，取代冗長網址文字
+        if pages_url and idx == len(chunks) - 1:
+            body["reply_markup"] = {
+                "inline_keyboard": [
+                    [{"text": "🌐 打開互動網頁（全 9 間超市・掃貨清單）", "url": pages_url}]
+                ]
             }
-        ).encode("utf-8")
+        payload = json.dumps(body).encode("utf-8")
         req = urllib.request.Request(
             url, data=payload, headers={"Content-Type": "application/json"}, method="POST"
         )
@@ -1112,7 +1121,11 @@ def push_email(
 
 
 def dispatch_notifications(
-    subject: str, md_text: str, dry_run: bool = False
+    subject: str,
+    md_text: str,
+    dry_run: bool = False,
+    tg_md_text: Optional[str] = None,
+    pages_url: Optional[str] = None,
 ) -> List[str]:
     sent: List[str] = []
     if dry_run:
@@ -1121,7 +1134,7 @@ def dispatch_notifications(
     tg_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     tg_chat = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if tg_token and tg_chat:
-        push_telegram(md_text, tg_token, tg_chat)
+        push_telegram(tg_md_text or md_text, tg_token, tg_chat, pages_url=pages_url)
         sent.append("Telegram")
 
     discord_url = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
@@ -1159,14 +1172,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--top",
         type=int,
-        default=int(os.getenv("TOP_N", "8")),
-        help="綜合必掃總精選顯示數量（預設：8）",
+        default=int(os.getenv("TOP_N", "5")),
+        help="綜合必掃總精選顯示數量（預設：5）",
     )
     parser.add_argument(
         "--section-n",
         type=int,
-        default=int(os.getenv("SECTION_N", "5")),
-        help="各分項精選顯示數量（預設：5）",
+        default=int(os.getenv("SECTION_N", "3")),
+        help="各分項精選顯示數量（預設：3）",
     )
     parser.add_argument(
         "--history-days",
@@ -1286,12 +1299,28 @@ def main() -> int:
             history_days=args.history_days,
             history_note=history_note,
             pages_url=pages_url,
+            include_pages_line=True,
+        )
+        tg_report = format_markdown_report(
+            result=result,
+            top_n=args.top,
+            section_n=args.section_n,
+            history_days=args.history_days,
+            history_note=history_note,
+            pages_url=pages_url,
+            include_pages_line=False,
         )
         print(report)
         print("\n" + "=" * 60 + "\n")
 
-        subject = f"🛒【{result['store_label']}】今日必買精選 ({today_str})"
-        sent = dispatch_notifications(subject=subject, md_text=report, dry_run=args.dry_run)
+        subject = f"🛒【{result['store_label']}】今日必買速報 ({today_str})"
+        sent = dispatch_notifications(
+            subject=subject,
+            md_text=report,
+            dry_run=args.dry_run,
+            tg_md_text=tg_report,
+            pages_url=pages_url,
+        )
         if sent:
             print(f"✅ 已成功推送【{result['store_label']}】報告至：{', '.join(sent)}", file=sys.stderr)
         elif not args.dry_run:

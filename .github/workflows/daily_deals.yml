@@ -46,8 +46,8 @@ jobs:
           TARGET_STORES: ${{ github.event.inputs.stores || vars.TARGET_STORES || 'WELLCOME' }}
           HISTORY_DAYS: ${{ github.event.inputs.history_days || vars.HISTORY_DAYS || '90' }}
           HISTORY_SAMPLES: ${{ vars.HISTORY_SAMPLES || '10' }}
-          TOP_N: ${{ vars.TOP_N || '8' }}
-          SECTION_N: ${{ vars.SECTION_N || '5' }}
+          TOP_N: ${{ vars.TOP_N || '5' }}
+          SECTION_N: ${{ vars.SECTION_N || '3' }}
           MIN_SAVINGS: ${{ vars.MIN_SAVINGS || '4.0' }}
           OUTPUT_HTML: "site/index.html"
           PAGES_URL: ${{ vars.PAGES_URL || format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}
