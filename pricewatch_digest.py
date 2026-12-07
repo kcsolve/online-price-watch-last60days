@@ -847,49 +847,75 @@ def _fmt_num(v: float) -> str:
     return s[:-2] if s.endswith(".0") else s
 
 
-def _short_name(pa: ProductAnalysis, max_len: int = 28) -> str:
-    """若品名已含中文，精簡冗長英文副標並保留容量／重量，令手機版一行睇得清楚。"""
-    name = pa.display_name
-    cleaned = re.sub(r"\s*\([A-Za-z0-9\s.,'/-]+\)", "", name).strip()
-    # 若本身有中文字，移除夾雜嘅長英文單詞（3個字母以上、非品牌頭段）保留重量與規格
+SHORT_STORE_LABELS: Dict[str, str] = {
+    "WELLCOME": "惠康",
+    "PARKNSHOP": "百佳",
+    "JASONS": "MP",
+    "AEON": "AEON",
+    "MANNINGS": "萬寧",
+    "WATSONS": "屈臣氏",
+    "DCHFOOD": "大昌",
+    "LUNGFUNG": "龍豐",
+    "SASA": "莎莎",
+}
+
+
+def _short_name(pa: ProductAnalysis, max_len: int = 22) -> str:
+    """精簡品名：縮短單位字眼、去除冗長括號備註與英文副標，避免手機斷行。"""
+    cleaned = pa.display_name
+    # 移除長括號備註（超過 4 字嘅補充說明）及純英文括號
+    cleaned = re.sub(r"\s*\([A-Za-z0-9\s.,'/-]+\)", "", cleaned)
+    cleaned = re.sub(r"\s*\([^)]{5,}\)", "", cleaned)
     if re.search(r"[\u4e00-\u9fff]{3,}", cleaned):
         cleaned = re.sub(r"\s+[A-Za-z][A-Za-z'&-]{2,}(?:\s+[A-Za-z][A-Za-z'&-]{2,})*", "", cleaned)
+    # 壓縮單位同符號
+    cleaned = cleaned.replace("毫升", "ml").replace("公升", "L").replace("公斤", "kg").replace("克", "g")
+    cleaned = re.sub(r"\s*[xX×]\s*", "×", cleaned)
+    cleaned = re.sub(r"\s*-\s*", " ", cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" -")
     if len(cleaned) > max_len:
         return cleaned[: max_len - 1].rstrip() + "…"
     return cleaned
 
 
-def _fmt_price_line(pa: ProductAnalysis) -> str:
+def _short_offer_tag(pa: ProductAnalysis) -> str:
+    """精簡優惠字眼：買1件送1件 -> 買1送1，買2件$20 -> 2件$20。"""
+    raw = (pa.offer.raw_zh or "").strip()
+    if pa.offer.kind == "bogo":
+        return raw.replace("件", "")
+    if pa.offer.min_qty > 1:
+        tot = _fmt_num(pa.effective_price * pa.offer.min_qty)
+        return f"{pa.offer.min_qty}件${tot}"
+    return raw
+
+
+def _fmt_price_line(pa: ProductAnalysis, hide_bogo_1for1: bool = False) -> str:
     eff = _fmt_num(pa.effective_price)
-    shelf = _fmt_num(pa.shelf_price)
     if pa.offer.raw_zh and pa.effective_price < pa.shelf_price:
-        if pa.offer.kind == "bogo":
-            return f"**${eff}/件**（{pa.offer.raw_zh}，原${shelf}）"
-        if pa.offer.min_qty > 1:
-            total_b = _fmt_num(pa.effective_price * pa.offer.min_qty)
-            return f"**${eff}/件**（買{pa.offer.min_qty}件共${total_b}，原${shelf}）"
-        return f"**${eff}**（原${shelf}，{pa.offer.raw_zh}）"
-    if pa.offer.raw_zh:
-        return f"**${eff}**（{pa.offer.raw_zh}）"
+        tag = _short_offer_tag(pa)
+        if hide_bogo_1for1 and tag == "買1送1":
+            return f"**${eff}/件**"
+        if tag:
+            return f"**${eff}/件**（{tag}）"
+        return f"**${eff}**"
     return f"**${eff}**"
 
 
 def _fmt_compact_reasons(pa: ProductAnalysis) -> str:
     parts: List[str] = []
     if pa.is_hist_low and pa.hist_median:
-        parts.append(f"🔥新低 -{pa.vs_hist_median_pct:.0f}%")
+        parts.append(f"🔥-{pa.vs_hist_median_pct:.0f}%")
     elif pa.hist_median and pa.vs_hist_median_pct >= 12:
-        parts.append(f"📉平過平時 -{pa.vs_hist_median_pct:.0f}%")
+        parts.append(f"📉-{pa.vs_hist_median_pct:.0f}%")
 
     if pa.beat_second_amount >= 2.0 and pa.second_best_store:
-        s2 = STORE_LABELS.get(pa.second_best_store, pa.second_best_store)
-        parts.append(f"🏆贏{s2} ${_fmt_num(pa.beat_second_amount)}")
+        s2 = SHORT_STORE_LABELS.get(pa.second_best_store, pa.second_best_store)
+        parts.append(f"平{s2}${_fmt_num(pa.beat_second_amount)}")
 
-    if pa.cat_unit_rank == 1 and pa.cat_unit_total >= 4 and pa.unit:
+    if not parts and pa.cat_unit_rank == 1 and pa.cat_unit_total >= 4 and pa.unit:
         parts.append("⚖️同類最平")
 
-    return " · ".join(parts[:3])
+    return " · ".join(parts[:2])
 
 
 def format_markdown_report(
@@ -906,59 +932,52 @@ def format_markdown_report(
     shown_codes = set()
     lines: List[str] = []
 
-    lines.append(f"🛒 **【{label}】今日必買速報 ({today_str})**")
+    lines.append(f"🛒 **【{label}】今日必買 ({today_str})**")
     lines.append("")
 
-    # 1) ⭐ 今日必掃 Top N（精簡 2-3 行、無重複字眼）
+    # 1) ⭐ 必掃 Top N（每件 2 行，極簡零重複）
     top_items = result["top_overall"][:top_n]
     lines.append(f"⭐ **必掃 Top {len(top_items)}**")
     if not top_items:
-        lines.append("（今日未有達高分門檻嘅精選）")
+        lines.append("（今日未有達門檻精選）")
     else:
         for i, pa in enumerate(top_items, 1):
             shown_codes.add(pa.code)
-            lines.append(f"{i}. **{_short_name(pa)}**")
+            lines.append(f"{i}. **{_short_name(pa, 24)}**")
             reason = _fmt_compact_reasons(pa)
-            detail = f"   {_fmt_price_line(pa)}"
-            if reason:
-                detail += f"\n   {reason}"
-            lines.append(detail)
+            line2 = f"   {_fmt_price_line(pa)}" + (f" · {reason}" if reason else "")
+            lines.append(line2)
     lines.append("")
 
-    # 2) 🏆 其他獨市最平（不與上面重複）
+    # 2) 🏆 獨市平貨（不重複）
     extra_unique = [a for a in result["unique_cheapest"] if a.code not in shown_codes][:section_n]
     if extra_unique:
         lines.append("🏆 **獨市平貨**")
         for pa in extra_unique:
             shown_codes.add(pa.code)
-            s2 = STORE_LABELS.get(pa.second_best_store or "", pa.second_best_store or "")
+            s2 = SHORT_STORE_LABELS.get(pa.second_best_store or "", pa.second_best_store or "")
             lines.append(
-                f"• {_short_name(pa, 24)} — {_fmt_price_line(pa)} · 贏{s2} ${_fmt_num(pa.beat_second_amount)}"
+                f"• {_short_name(pa, 18)}｜{_fmt_price_line(pa)} 平{s2}${_fmt_num(pa.beat_second_amount)}"
             )
         lines.append("")
 
-    # 3) 🎁 買一送一／贈品（不與上面重複）
+    # 3) 🎁 買一送一（標題已講明，1送1唔再重複括號，非1送1先註明如買2送1）
     extra_bogo = [a for a in result["bogo_gifts"] if a.code not in shown_codes][:section_n]
     if extra_bogo:
-        lines.append("🎁 **買一送一／贈品**")
+        lines.append("🎁 **買一送一**")
         for pa in extra_bogo:
             shown_codes.add(pa.code)
-            lines.append(f"• {_short_name(pa, 24)} — {_fmt_price_line(pa)}")
+            lines.append(f"• {_short_name(pa, 20)}｜{_fmt_price_line(pa, hide_bogo_1for1=True)}")
         lines.append("")
 
-    # 4) 底部一行摘要（防伏計數 + 歷史天數）
-    footer_bits: List[str] = []
+    # 4) 底部精簡一行
     if result["fake_promos"]:
-        footer_bits.append(f"⚠️ 已過濾 {len(result['fake_promos'])} 件假減價")
-    if result["history_snapshot_count"] > 0:
-        footer_bits.append(f"已對比 {history_days} 日歷史價")
+        lines.append(f"⚠️ 已濾走 {len(result['fake_promos'])} 件假減價")
     elif history_note:
-        footer_bits.append(history_note)
-    if footer_bits:
-        lines.append(" ｜ ".join(footer_bits))
+        lines.append(f"ℹ️ {history_note}")
 
     if pages_url and include_pages_line:
-        lines.append(f"🌐 睇全部 9 間超市・全店查價・掃貨清單：{pages_url}")
+        lines.append(f"🌐 完整互動版：{pages_url}")
 
     return "\n".join(lines)
 
