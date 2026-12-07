@@ -648,6 +648,27 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       flex-direction: column;
       gap: 12px;
     }}
+    .cmp-groups {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 4px;
+    }}
+    .cmp-grp-btn {{
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--muted);
+      padding: 5px 12px;
+      border-radius: 8px;
+      font-size: 0.8rem;
+      font-weight: 700;
+      cursor: pointer;
+    }}
+    .cmp-grp-btn.active {{
+      border-color: var(--accent);
+      color: var(--accent);
+      background: rgba(37, 99, 235, 0.1);
+    }}
     .cmp-presets {{
       display: flex;
       flex-wrap: wrap;
@@ -1364,21 +1385,59 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       {{ id: "all", label: "🔎 全店查價", desc: "即時搜尋該超市全部收錄貨品（含各店比價、多件裝折實價及歷史中位價）。" }}
     ];
 
+    const COMPARE_GROUPS = [
+      {{ id: "paper_clean", label: "🧻 紙品清潔" }},
+      {{ id: "personal", label: "🧼 個人護理" }},
+      {{ id: "breakfast_drink", label: "☕ 早餐飲品" }},
+      {{ id: "grocery", label: "🍚 糧油零食" }},
+    ];
+
     const COMPARE_PRESETS = [
-      {{ id: "toilet_paper", label: "🧻 廁紙 (卷數)", matchField: "cat3", matchVal: "衛生紙 / 廁紙", defaultUnit: "卷" }},
-      {{ id: "kitchen_paper", label: "🧻 廚房紙 (卷/張)", matchField: "cat3", matchVal: "廚房萬用紙", defaultUnit: "卷" }},
-      {{ id: "soft_tissue", label: "🤧 軟抽面紙 (抽)", matchField: "cat3", matchVal: "軟抽面紙", defaultUnit: "100抽" }},
-      {{ id: "box_tissue", label: "📦 盒裝面紙 (抽/盒)", matchField: "cat3", matchVal: "盒裝面紙", defaultUnit: "" }},
-      {{ id: "hand_towel", label: "🖐️ 抹手紙 (張)", matchField: "cat3", matchVal: "抹手紙", defaultUnit: "100張" }},
-      {{ id: "body_wash", label: "🧼 沐浴露 (ml)", matchField: "cat3", matchVal: "沐浴露", defaultUnit: "100ml/g" }},
-      {{ id: "shampoo", label: "🧴 洗頭水 (ml)", matchField: "cat3", matchVal: "洗髮乳 / 洗髮露 / 洗髮水 / 洗頭水", defaultUnit: "100ml/g" }},
-      {{ id: "laundry_liq", label: "🧺 洗衣液 (ml)", matchField: "cat3", matchVal: "洗衣液", defaultUnit: "100ml/g" }},
-      {{ id: "laundry_pod", label: "🟣 洗衣珠 (粒)", matchField: "cat3", matchVal: "洗衣珠 / 洗衣膠囊", defaultUnit: "個" }},
-      {{ id: "rice", label: "🍚 白米 (g)", matchField: "cat3", matchVal: "白米", defaultUnit: "100g" }},
-      {{ id: "oil", label: "🫒 食油 (ml)", matchField: "cat2", matchVal: "食用油 / 煮食油", defaultUnit: "100ml" }},
-      {{ id: "milk", label: "🥛 鮮奶／牛奶 (ml)", matchField: "cat2", matchVal: "牛奶 / 牛奶飲品", defaultUnit: "100ml" }},
-      {{ id: "toothpaste", label: "🪥 牙膏 (g)", matchField: "cat3", matchVal: "牙膏", defaultUnit: "100g" }},
-      {{ id: "pad", label: "🩹 衛生巾 (片)", matchField: "cat3", matchVal: "衛生巾", defaultUnit: "片" }},
+      // 🧻 紙品清潔
+      {{ id: "toilet_paper", grp: "paper_clean", label: "🧻 廁紙 (卷)", matchField: "cat3", matchVal: "衛生紙 / 廁紙", defaultUnit: "卷" }},
+      {{ id: "kitchen_paper", grp: "paper_clean", label: "🧻 廚房紙 (卷/張)", matchField: "cat3", matchVal: "廚房萬用紙", defaultUnit: "卷" }},
+      {{ id: "soft_tissue", grp: "paper_clean", label: "🤧 軟抽面紙 (抽)", matchField: "cat3", matchVal: "軟抽面紙", defaultUnit: "100抽" }},
+      {{ id: "box_tissue", grp: "paper_clean", label: "📦 盒裝面紙 (抽/盒)", matchField: "cat3", matchVal: "盒裝面紙", defaultUnit: "" }},
+      {{ id: "hand_towel", grp: "paper_clean", label: "🖐️ 抹手紙 (張)", matchField: "cat3", matchVal: "抹手紙", defaultUnit: "100張" }},
+      {{ id: "laundry_liq", grp: "paper_clean", label: "🧺 洗衣液 (ml)", matchField: "cat3", matchVal: "洗衣液", defaultUnit: "100ml/g" }},
+      {{ id: "laundry_pod", grp: "paper_clean", label: "🟣 洗衣珠 (粒)", matchField: "cat3", matchVal: "洗衣珠 / 洗衣膠囊", defaultUnit: "個" }},
+      {{ id: "dishwash", grp: "paper_clean", label: "🫧 洗潔精 (ml)", matchField: "cat3", matchVal: "洗潔精", defaultUnit: "100ml/g" }},
+      {{ id: "softener", grp: "paper_clean", label: "🌸 柔順劑 (ml)", matchField: "cat3", matchVal: "柔順劑", defaultUnit: "100ml/g" }},
+
+      // 🧼 個人護理
+      {{ id: "body_wash", grp: "personal", label: "🧼 沐浴露 (ml)", matchField: "cat3", matchVal: "沐浴露", defaultUnit: "100ml/g" }},
+      {{ id: "shampoo", grp: "personal", label: "🧴 洗頭水 (ml)", matchField: "cat3", matchVal: "洗髮乳 / 洗髮露 / 洗髮水 / 洗頭水", defaultUnit: "100ml/g" }},
+      {{ id: "toothpaste", grp: "personal", label: "🪥 牙膏 (g)", matchField: "cat3", matchVal: "牙膏", defaultUnit: "100g" }},
+      {{ id: "pad", grp: "personal", label: "🩹 衛生巾 (片)", matchField: "cat3", matchVal: "衛生巾", defaultUnit: "片" }},
+      {{ id: "diaper", grp: "personal", label: "👶 紙尿片 (片)", matchField: "cat3", matchVal: "紙尿片", defaultUnit: "片" }},
+      {{ id: "lotion", grp: "personal", label: "🧴 潤膚露 (ml)", matchField: "cat3", matchVal: "身體潤膚露/潤膚乳霜", defaultUnit: "100ml" }},
+
+      // ☕ 早餐飲品
+      {{ id: "instant_coffee", grp: "breakfast_drink", label: "☕ 純即溶咖啡 (g)", matchField: "cat3", matchVal: "即溶咖啡", excludeRe: "三合一|3合1|2合1|1\\\\+2|白咖啡", defaultUnit: "100g" }},
+      {{ id: "coffee_3in1", grp: "breakfast_drink", label: "☕ 三合一／白咖啡 (g)", matchField: "cat3", matchVal: "即溶咖啡", includeRe: "三合一|3合1|2合1|1\\\\+2|白咖啡", defaultUnit: "100g" }},
+      {{ id: "cornflakes", grp: "breakfast_drink", label: "🥣 粟米片／脆片 (g)", matchField: "cat3", matchVal: "粟米片 / 脆片 / 營養麥", defaultUnit: "100g" }},
+      {{ id: "oats", grp: "breakfast_drink", label: "🌾 燕麥／麥片 (g)", matchField: "cat2", matchVal: "穀類早餐", includeRe: "麥片|燕麥", defaultUnit: "100g" }},
+      {{ id: "milk_fresh", grp: "breakfast_drink", label: "🥛 鮮奶 (ml)", matchField: "cat3", matchVal: "低溫冷藏鮮奶/牛奶飲品", defaultUnit: "100ml" }},
+      {{ id: "milk_uht", grp: "breakfast_drink", label: "🥛 保鮮奶 (ml)", matchField: "cat3", matchVal: "UHT常溫保鮮牛奶/牛奶飲品", defaultUnit: "100ml" }},
+      {{ id: "tea_bag", grp: "breakfast_drink", label: "🍵 中西茶包 (g)", matchField: "cat2", matchVal: "咖啡 / 茶包 / 奶茶 / 鴛鴦", includeRe: "茶包", defaultUnit: "100g" }},
+      {{ id: "soda", grp: "breakfast_drink", label: "🥤 罐裝汽水 (ml)", matchField: "pair", matchVal: "汽水||罐裝", defaultUnit: "100ml" }},
+      {{ id: "beer", grp: "breakfast_drink", label: "🍺 罐裝啤酒 (ml)", matchField: "pair", matchVal: "啤酒||罐裝", defaultUnit: "100ml" }},
+      {{ id: "water", grp: "breakfast_drink", label: "💧 礦泉水 (ml)", matchField: "cat3", matchVal: "礦泉水 / 深層地下水", defaultUnit: "100ml" }},
+      {{ id: "soymilk", grp: "breakfast_drink", label: "🫘 豆奶／豆漿 (ml)", matchField: "cat3", matchVal: "豆奶 / 豆漿", defaultUnit: "100ml" }},
+
+      // 🍚 糧油零食
+      {{ id: "rice", grp: "grocery", label: "🍚 白米 (g)", matchField: "cat3", matchVal: "白米", defaultUnit: "100g" }},
+      {{ id: "oil", grp: "grocery", label: "🫒 食油 (ml)", matchField: "cat2", matchVal: "食用油 / 煮食油", defaultUnit: "100ml" }},
+      {{ id: "instant_noodle", grp: "grocery", label: "🍜 即食麵 (g)", matchField: "pair", matchVal: "即食麵 / 快熟粉||包裝", defaultUnit: "100g" }},
+      {{ id: "pasta", grp: "grocery", label: "🍝 意大利粉 (g)", matchField: "cat3", matchVal: "長條意大利粉 (意大利麵)", defaultUnit: "100g" }},
+      {{ id: "eggs", grp: "grocery", label: "🥚 雞蛋 (隻)", matchField: "cat3", matchVal: "雞蛋", defaultUnit: "隻" }},
+      {{ id: "luncheon_meat", grp: "grocery", label: "🥫 午餐肉 (g)", matchField: "cat3", matchVal: "罐頭火腿豬肉/午餐肉", defaultUnit: "100g" }},
+      {{ id: "tuna", grp: "grocery", label: "🐟 吞拿魚罐頭 (g)", matchField: "cat3", matchVal: "罐頭吞拿魚", defaultUnit: "100g" }},
+      {{ id: "cheese", grp: "grocery", label: "🧀 芝士 (g)", matchField: "cat3", matchVal: "片裝芝士 / 碎芝士 / 硬芝士", defaultUnit: "100g" }},
+      {{ id: "honey", grp: "grocery", label: "🍯 蜂蜜／蜜糖 (g)", matchField: "cat3", matchVal: "蜂蜜 / 蜜糖", defaultUnit: "100g" }},
+      {{ id: "peanut_butter", grp: "grocery", label: "🥜 花生醬 (g)", matchField: "cat3", matchVal: "花生醬", defaultUnit: "100g" }},
+      {{ id: "chips", grp: "grocery", label: "🥔 薯片／薯條 (g)", matchField: "cat3", matchVal: "薯片 / 薯條", defaultUnit: "100g" }},
+      {{ id: "chocolate", grp: "grocery", label: "🍫 朱古力 (g)", matchField: "cat3", matchVal: "朱古力 / 巧克力", defaultUnit: "100g" }},
     ];
 
     const savedStore = localStorage.getItem("hk_pw_store");
@@ -1389,8 +1448,9 @@ def render_static_html(payload: Dict[str, Any]) -> str:
     let selectedCat = "";
     let sortMode = "default";
     let activeKeyword = null; // {{ id, label }}
+    let cmpGroupId = "paper_clean";
     let cmpPresetId = "toilet_paper";
-    let cmpCustomCat3 = "";
+    let cmpCustomPair = "";
     let cmpScope = "all_stores"; // "all_stores" | "current_store"
     let cmpUnitFilter = "";
     let cmpBestPerBrand = false;
@@ -1963,14 +2023,18 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       const hintEl = document.getElementById("search-hint");
       hintEl.style.display = "none";
 
-      // 收集全庫所有有單位價嘅 cat3 供自由下拉選擇
-      const allCat3Counts = {{}};
+      // 收集全庫所有有單位價嘅 cat2||cat3 供自由下拉選擇（避免「包裝」「罐裝」跨類撞名）
+      const allPairCounts = {{}};
       for (const row of DATA.catalog) {{
+        const c2 = row[4];
         const c3 = row[5];
         const ul = row[7];
-        if (c3 && ul) allCat3Counts[c3] = (allCat3Counts[c3] || 0) + 1;
+        if (c3 && ul) {{
+          const pk = `${{c2}}||${{c3}}`;
+          allPairCounts[pk] = (allPairCounts[pk] || 0) + 1;
+        }}
       }}
-      const allCat3List = Object.entries(allCat3Counts)
+      const allPairList = Object.entries(allPairCounts)
         .filter(([, cnt]) => cnt >= 3)
         .sort((a, b) => b[1] - a[1]);
 
@@ -1981,11 +2045,18 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       for (const row of DATA.catalog) {{
         const [code, brand, name, cat1, cat2, cat3, topic, unitLabel, storeMap] = row;
         if (!unitLabel) continue;
-        if (cmpCustomCat3) {{
-          if (cat3 !== cmpCustomCat3) continue;
+        if (cmpCustomPair) {{
+          if (`${{cat2}}||${{cat3}}` !== cmpCustomPair) continue;
         }} else {{
-          const fieldVal = activePreset.matchField === "cat2" ? cat2 : cat3;
-          if (fieldVal !== activePreset.matchVal) continue;
+          if (activePreset.matchField === "pair") {{
+            if (`${{cat2}}||${{cat3}}` !== activePreset.matchVal) continue;
+          }} else if (activePreset.matchField === "cat2") {{
+            if (cat2 !== activePreset.matchVal) continue;
+          }} else {{
+            if (cat3 !== activePreset.matchVal) continue;
+          }}
+          if (activePreset.includeRe && !new RegExp(activePreset.includeRe).test(`${{name}} ${{cat3}}`)) continue;
+          if (activePreset.excludeRe && new RegExp(activePreset.excludeRe).test(`${{name}} ${{cat3}}`)) continue;
         }}
 
         let chosenStore = null;
@@ -2036,7 +2107,7 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       }}
       const unitKeys = Object.entries(unitCounts).sort((a, b) => b[1] - a[1]).map(x => x[0]);
       if (!cmpUnitFilter || !unitCounts[cmpUnitFilter]) {{
-        if (!cmpCustomCat3 && activePreset.defaultUnit && unitCounts[activePreset.defaultUnit]) {{
+        if (!cmpCustomPair && activePreset.defaultUnit && unitCounts[activePreset.defaultUnit]) {{
           cmpUnitFilter = activePreset.defaultUnit;
         }} else {{
           cmpUnitFilter = unitKeys[0] || "";
@@ -2061,12 +2132,21 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       const medianP = sortedPrices.length ? sortedPrices[Math.floor(sortedPrices.length / 2)] : 0;
       const maxP = sortedPrices.length ? sortedPrices[sortedPrices.length - 1] : 1;
 
-      const presetsHtml = COMPARE_PRESETS.map(p => `
-        <button class="cmp-preset-btn ${{!cmpCustomCat3 && p.id === cmpPresetId ? "active" : ""}}" data-preset="${{p.id}}" type="button">${{p.label}}</button>
+      const groupsHtml = COMPARE_GROUPS.map(g => `
+        <button class="cmp-grp-btn ${{!cmpCustomPair && g.id === cmpGroupId ? "active" : ""}}" data-grp="${{g.id}}" type="button">${{g.label}}</button>
       `).join("");
 
-      const customOpts = `<option value="">＋ 其他細分類（共 ${{allCat3List.length}} 類）</option>` +
-        allCat3List.map(([c3, cnt]) => `<option value="${{esc(c3)}}" ${{c3 === cmpCustomCat3 ? "selected" : ""}}>${{esc(c3)}} (${{cnt}})</option>`).join("");
+      const groupPresets = COMPARE_PRESETS.filter(p => p.grp === cmpGroupId);
+      const presetsHtml = groupPresets.map(p => `
+        <button class="cmp-preset-btn ${{!cmpCustomPair && p.id === cmpPresetId ? "active" : ""}}" data-preset="${{p.id}}" type="button">${{p.label}}</button>
+      `).join("");
+
+      const customOpts = `<option value="">＋ 更多細分類（全庫 ${{allPairList.length}} 類）</option>` +
+        allPairList.map(([pk, cnt]) => {{
+          const [c2, c3] = pk.split("||");
+          const lbl = c2 === c3 ? c3 : `${{c2}} › ${{c3}}`;
+          return `<option value="${{esc(pk)}}" ${{pk === cmpCustomPair ? "selected" : ""}}>${{esc(lbl)}} (${{cnt}})</option>`;
+        }}).join("");
 
       const unitPillsHtml = unitKeys.length > 1
         ? unitKeys.map(u => `<button class="chip ${{u === cmpUnitFilter ? "on" : ""}}" data-u="${{esc(u)}}" type="button">按每${{esc(u)}} (${{unitCounts[u]}})</button>`).join("")
@@ -2106,6 +2186,7 @@ def render_static_html(payload: Dict[str, Any]) -> str:
 
       container.innerHTML = `
         <div class="cmp-board">
+          <div class="cmp-groups">${{groupsHtml}}</div>
           <div class="cmp-presets">${{presetsHtml}}</div>
           <div class="cmp-toolbar">
             <div class="cmp-scope-group">
@@ -2120,16 +2201,26 @@ def render_static_html(payload: Dict[str, Any]) -> str:
         </div>
       `;
 
+      container.querySelectorAll("[data-grp]").forEach(btn => {{
+        btn.onclick = () => {{
+          cmpGroupId = btn.dataset.grp;
+          cmpCustomPair = "";
+          const firstInGrp = COMPARE_PRESETS.find(p => p.grp === cmpGroupId);
+          if (firstInGrp) cmpPresetId = firstInGrp.id;
+          cmpUnitFilter = "";
+          renderCompareBoard(st);
+        }};
+      }});
       container.querySelectorAll("[data-preset]").forEach(btn => {{
         btn.onclick = () => {{
           cmpPresetId = btn.dataset.preset;
-          cmpCustomCat3 = "";
+          cmpCustomPair = "";
           cmpUnitFilter = "";
           renderCompareBoard(st);
         }};
       }});
       document.getElementById("cmp-custom-select").onchange = e => {{
-        cmpCustomCat3 = e.target.value;
+        cmpCustomPair = e.target.value;
         cmpUnitFilter = "";
         renderCompareBoard(st);
       }};
