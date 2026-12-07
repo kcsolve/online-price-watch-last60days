@@ -1213,7 +1213,29 @@ def render_static_html(payload: Dict[str, Any]) -> str:
     }}
 
     function fmtMoney(v) {{
-      return "$" + Number(v).toFixed(1);
+      const s = Number(v).toFixed(1);
+      return "$" + (s.endsWith(".0") ? s.slice(0, -2) : s);
+    }}
+
+    function isRedundantBundleOffer(offerText, minQty) {{
+      if (!offerText || minQty <= 1) return false;
+      const t = offerText.replace(/\s+/g, "");
+      return /^(?:買\d+件\$[\d.]+|\$[\d.]+任揀\d+件)$/.test(t);
+    }}
+
+    function fmtCartLinePrice(it) {{
+      const qty = it.min_qty || 1;
+      const eff = fmtMoney(it.effective_price);
+      const tot = fmtMoney(it.bundle_total || it.effective_price);
+      const off = (it.offer_text || "").trim();
+      if (qty > 1) {{
+        if (/買\d+件?送\d+件?/.test(off)) {{
+          return `${{off.replace(/件/g, "")}}共${{tot}}（${{eff}}/件）`;
+        }}
+        const extra = (off && !isRedundantBundleOffer(off, qty)) ? `｜${{off}}` : "";
+        return `買${{qty}}件共${{tot}}（${{eff}}/件）${{extra}}`;
+      }}
+      return off ? `${{eff}}（${{off}}）` : eff;
     }}
 
     function buildAllStoreItems(storeCode) {{
@@ -1806,7 +1828,7 @@ def render_static_html(payload: Dict[str, Any]) -> str:
         const bundleReqHtml = minQty > 1
           ? `<span class="bundle-req">需買 ${{minQty}} 件，共 ${{fmtMoney(item.bundle_total)}}</span>`
           : "";
-        const offerHtml = item.offer_text
+        const offerHtml = (item.offer_text && !isRedundantBundleOffer(item.offer_text, minQty))
           ? `<span class="offer-pill">${{esc(item.offer_text)}}</span>`
           : "";
 
@@ -1905,8 +1927,7 @@ def render_static_html(payload: Dict[str, Any]) -> str:
           <div>
             <div><strong>[${{esc(it.store_label)}}]</strong> ${{esc(it.name)}}</div>
             <div style="color:var(--muted);font-size:0.8rem;margin-top:2px;">
-              ${{it.min_qty > 1 ? `買 ${{it.min_qty}} 件共 ${{fmtMoney(it.bundle_total)}}（平均 ${{fmtMoney(it.effective_price)}}/件）` : fmtMoney(it.effective_price)}}
-              ${{it.offer_text ? ` ｜ ${{esc(it.offer_text)}}` : ""}}
+              ${{esc(fmtCartLinePrice(it))}}
             </div>
           </div>
           <button class="btn-ghost" data-rm="${{esc(it.key)}}" type="button">移除</button>
@@ -1924,7 +1945,7 @@ def render_static_html(payload: Dict[str, Any]) -> str:
 
       document.getElementById("modal-total").textContent =
         `共 ${{list.length}} 款 ｜ 總額 ${{fmtMoney(totalSpend)}}` +
-        (totalSave > 0 ? ` ｜ 預計慳 ${{fmtMoney(totalSave)}}` : "");
+        (totalSave > 0 ? `（慳 ${{fmtMoney(totalSave)}}）` : "");
     }}
 
     function buildCartCopyText() {{
@@ -1933,7 +1954,8 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       for (const it of list) {{
         (grouped[it.store_label] = grouped[it.store_label] || []).push(it);
       }}
-      const lines = [`🛒 今日掃貨清單 (${{DATA.date}})`];
+      const shortDate = (DATA.date || "").slice(5).replace("-", "/");
+      const lines = [`🛒 掃貨清單 (${{shortDate}})`];
       let totalSpend = 0;
       let totalSave = 0;
       for (const [storeLbl, items] of Object.entries(grouped)) {{
@@ -1941,14 +1963,10 @@ def render_static_html(payload: Dict[str, Any]) -> str:
         for (const it of items) {{
           totalSpend += it.bundle_total || it.effective_price;
           totalSave += it.max_saving_total || 0;
-          const qtyStr = it.min_qty > 1
-            ? `買${{it.min_qty}}件共$${{it.bundle_total.toFixed(1)}} (平均$${{it.effective_price.toFixed(1)}}/件)`
-            : `$${{it.effective_price.toFixed(1)}}`;
-          const offStr = it.offer_text ? ` [${{it.offer_text}}]` : "";
-          lines.push(`- ${{it.name}} — ${{qtyStr}}${{offStr}}`);
+          lines.push(`• ${{it.name}}｜${{fmtCartLinePrice(it)}}`);
         }}
       }}
-      lines.push(`\\n預計總額：$${{totalSpend.toFixed(1)}}` + (totalSave > 0 ? `（預計慳 $${{totalSave.toFixed(1)}}）` : ""));
+      lines.push(`\\n總額 ${{fmtMoney(totalSpend)}}` + (totalSave > 0 ? `（慳 ${{fmtMoney(totalSave)}}）` : ""));
       return lines.join("\\n");
     }}
 
