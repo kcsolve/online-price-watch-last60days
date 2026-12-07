@@ -269,8 +269,8 @@ def _build_compact_catalog(
     store_results: Dict[str, Dict[str, Any]],
 ) -> List[List[Any]]:
     """
-    建立去重壓縮嘅全店貨品索引，支援瀏覽器「分類先行」搜尋任何貨品（唔止 Top 35）。
-    每項格式：[code, name, cat1, cat2, cat3, topic, unit_label, {store_code: [eff, shelf, min_qty, offer_zh, unit_price, hist_med, flags]}]
+    建立去重壓縮嘅全店貨品索引，支援瀏覽器「分類先行」搜尋及「同類牌子同量比價」。
+    每項格式：[code, brand, name, cat1, cat2, cat3, topic, unit_label, {store_code: [eff, shelf, min_qty, offer_zh, unit_price, hist_med, flags]}]
     flags bitmask: 1=is_hist_low, 2=is_fake_promo
     """
     merged: Dict[str, List[Any]] = {}
@@ -281,6 +281,7 @@ def _build_compact_catalog(
                 topic_id, _ = _classify_topic_by_category(pa.cat1, pa.cat2, pa.cat3)
                 entry = [
                     pa.code,
+                    pa.brand,
                     pa.display_name,
                     pa.cat1,
                     pa.cat2,
@@ -291,7 +292,7 @@ def _build_compact_catalog(
                 ]
                 merged[pa.code] = entry
             flags = (1 if pa.is_hist_low else 0) | (2 if pa.is_fake_promo else 0)
-            entry[7][code] = [
+            entry[8][code] = [
                 round(pa.effective_price, 2),
                 round(pa.shelf_price, 2),
                 max(1, int(pa.offer.min_qty or 1)),
@@ -635,6 +636,191 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       font-size: 0.8rem;
       font-weight: 700;
       cursor: pointer;
+    }}
+    /* Brand Unit Comparison Board */
+    .cmp-board {{
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }}
+    .cmp-presets {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }}
+    .cmp-preset-btn {{
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 6px 11px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+    }}
+    .cmp-preset-btn.active {{
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }}
+    .cmp-toolbar {{
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding-top: 4px;
+      border-top: 1px dashed var(--border);
+    }}
+    .cmp-scope-group, .cmp-unit-group {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }}
+    .cmp-sub-select {{
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 0.83rem;
+      max-width: 240px;
+    }}
+    .cmp-list {{
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }}
+    .cmp-row {{
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      border-radius: 11px;
+      padding: 11px 13px;
+      display: grid;
+      grid-template-columns: 34px minmax(0, 1fr) auto;
+      gap: 10px;
+      align-items: center;
+    }}
+    .cmp-row.best {{
+      border-color: var(--success);
+      background: rgba(5, 150, 105, 0.07);
+    }}
+    .cmp-rank {{
+      font-weight: 800;
+      font-size: 0.92rem;
+      color: var(--muted);
+      text-align: center;
+    }}
+    .cmp-row.best .cmp-rank {{
+      color: var(--success);
+    }}
+    .cmp-main {{
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }}
+    .cmp-name-line {{
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.9rem;
+      font-weight: 700;
+    }}
+    .cmp-brand-badge {{
+      font-size: 0.74rem;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 5px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--accent);
+    }}
+    .cmp-bar-wrap {{
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }}
+    .cmp-bar-track {{
+      flex: 1;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--border);
+      overflow: hidden;
+      max-width: 280px;
+    }}
+    .cmp-bar-fill {{
+      height: 100%;
+      border-radius: 999px;
+    }}
+    .cmp-diff {{
+      font-size: 0.76rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }}
+    .cmp-meta {{
+      font-size: 0.77rem;
+      color: var(--muted);
+    }}
+    .cmp-right {{
+      text-align: right;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+    }}
+    .cmp-unit-price {{
+      font-size: 1.05rem;
+      font-weight: 800;
+      color: var(--accent);
+      white-space: nowrap;
+    }}
+    .cmp-row.best .cmp-unit-price {{
+      color: var(--success);
+    }}
+    .cmp-store-pill {{
+      font-size: 0.74rem;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }}
+    .cmp-add-btn {{
+      padding: 4px 9px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 0.75rem;
+      font-weight: 700;
+      cursor: pointer;
+    }}
+    .cmp-add-btn.added {{
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }}
+    @media (max-width: 680px) {{
+      .cmp-row {{
+        grid-template-columns: 26px minmax(0, 1fr);
+      }}
+      .cmp-right {{
+        grid-column: 2;
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        text-align: left;
+      }}
     }}
     @media (max-width: 820px) {{
       .heat-body {{
@@ -1171,10 +1357,28 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       {{ id: "overall", label: "⭐ 必掃總精選", desc: "綜合 #3 歷史低價、#4 贏第二平超市差距、#5 單位性價比與多買優惠折實價選出（已去重並剔除假減價）。" }},
       {{ id: "hist_low", label: "🔥 破歷史低價", desc: "折實價低於或等於過去歷史抽樣最低價，且比平時中位價平至少 10%。" }},
       {{ id: "unique", label: "🏆 獨市最平", desc: "同全場「第二平」競爭超市比較仍明顯平一截，值得專登去呢間掃貨。" }},
-      {{ id: "unit", label: "⚖️ 單位性價比王", desc: "自動換算每 100g / 100ml / 卷 / 片 單價（已計入多件裝倍數），同類排第 1 名。" }},
+      {{ id: "unit", label: "⚖️ 單位性價比王", desc: "自動換算每卷／每100抽／每100張／每100ml／每100g 單價，同類排第 1 名。" }},
+      {{ id: "compare", label: "📊 同類牌子比價", desc: "按相同單位（1. 卷數 2. ml/g 3. 抽／張 等）將不同牌子由最抵排到最貴，一目了然搵出邊個牌子＋邊間超市最平！" }},
       {{ id: "bogo", label: "🎁 買一送一／贈品", desc: "包含買 1 送 1、買 2 送 1、第 2 件 $1 及各類贈品特惠。" }},
       {{ id: "fake", label: "⚠️ 防伏假減價", desc: "標有促銷優惠，但折實價仍 ≥ 過去歷史中位價嘅貨品，買之前記得睇清楚！" }},
       {{ id: "all", label: "🔎 全店查價", desc: "即時搜尋該超市全部收錄貨品（含各店比價、多件裝折實價及歷史中位價）。" }}
+    ];
+
+    const COMPARE_PRESETS = [
+      {{ id: "toilet_paper", label: "🧻 廁紙 (卷數)", matchField: "cat3", matchVal: "衛生紙 / 廁紙", defaultUnit: "卷" }},
+      {{ id: "kitchen_paper", label: "🧻 廚房紙 (卷/張)", matchField: "cat3", matchVal: "廚房萬用紙", defaultUnit: "卷" }},
+      {{ id: "soft_tissue", label: "🤧 軟抽面紙 (抽)", matchField: "cat3", matchVal: "軟抽面紙", defaultUnit: "100抽" }},
+      {{ id: "box_tissue", label: "📦 盒裝面紙 (抽/盒)", matchField: "cat3", matchVal: "盒裝面紙", defaultUnit: "" }},
+      {{ id: "hand_towel", label: "🖐️ 抹手紙 (張)", matchField: "cat3", matchVal: "抹手紙", defaultUnit: "100張" }},
+      {{ id: "body_wash", label: "🧼 沐浴露 (ml)", matchField: "cat3", matchVal: "沐浴露", defaultUnit: "100ml/g" }},
+      {{ id: "shampoo", label: "🧴 洗頭水 (ml)", matchField: "cat3", matchVal: "洗髮乳 / 洗髮露 / 洗髮水 / 洗頭水", defaultUnit: "100ml/g" }},
+      {{ id: "laundry_liq", label: "🧺 洗衣液 (ml)", matchField: "cat3", matchVal: "洗衣液", defaultUnit: "100ml/g" }},
+      {{ id: "laundry_pod", label: "🟣 洗衣珠 (粒)", matchField: "cat3", matchVal: "洗衣珠 / 洗衣膠囊", defaultUnit: "個" }},
+      {{ id: "rice", label: "🍚 白米 (g)", matchField: "cat3", matchVal: "白米", defaultUnit: "100g" }},
+      {{ id: "oil", label: "🫒 食油 (ml)", matchField: "cat2", matchVal: "食用油 / 煮食油", defaultUnit: "100ml" }},
+      {{ id: "milk", label: "🥛 鮮奶／牛奶 (ml)", matchField: "cat2", matchVal: "牛奶 / 牛奶飲品", defaultUnit: "100ml" }},
+      {{ id: "toothpaste", label: "🪥 牙膏 (g)", matchField: "cat3", matchVal: "牙膏", defaultUnit: "100g" }},
+      {{ id: "pad", label: "🩹 衛生巾 (片)", matchField: "cat3", matchVal: "衛生巾", defaultUnit: "片" }},
     ];
 
     const savedStore = localStorage.getItem("hk_pw_store");
@@ -1185,6 +1389,11 @@ def render_static_html(payload: Dict[str, Any]) -> str:
     let selectedCat = "";
     let sortMode = "default";
     let activeKeyword = null; // {{ id, label }}
+    let cmpPresetId = "toilet_paper";
+    let cmpCustomCat3 = "";
+    let cmpScope = "all_stores"; // "all_stores" | "current_store"
+    let cmpUnitFilter = "";
+    let cmpBestPerBrand = false;
 
     const prefs = JSON.parse(localStorage.getItem("hk_pw_prefs") || "{{}}");
     let onlySingleBuy = !!prefs.onlySingleBuy;
@@ -1241,7 +1450,7 @@ def render_static_html(payload: Dict[str, Any]) -> str:
     function buildAllStoreItems(storeCode) {{
       const out = [];
       for (const row of DATA.catalog) {{
-        const [code, name, cat1, cat2, cat3, topic, unitLabel, storeMap] = row;
+        const [code, brand, name, cat1, cat2, cat3, topic, unitLabel, storeMap] = row;
         const info = storeMap[storeCode];
         if (!info) continue;
         const [eff, shelf, minQty, offerText, unitPrice, histMed, flags] = info;
@@ -1257,7 +1466,7 @@ def render_static_html(payload: Dict[str, Any]) -> str:
         const maxSaving = Math.max(0, beatAmt, histMed ? (histMed - eff) : 0, shelf - eff);
 
         out.push({{
-          code, name, cat1, cat2, cat3, topic,
+          code, brand, name, cat1, cat2, cat3, topic,
           shelf_price: shelf,
           effective_price: eff,
           min_qty: minQty,
@@ -1569,9 +1778,11 @@ def render_static_html(payload: Dict[str, Any]) -> str:
     function renderTabs(st) {{
       const bar = document.getElementById("tab-bar");
       bar.innerHTML = TAB_META.map(t => {{
-        const count = t.id === "all" ? st.total : (st.tabs[t.id] || []).length;
+        const countHtml = t.id === "compare"
+          ? ""
+          : `<span class="cnt">(${{t.id === "all" ? st.total : (st.tabs[t.id] || []).length}})</span>`;
         const active = t.id === currentTab ? "active" : "";
-        return `<button class="tab-btn ${{active}}" data-tab="${{t.id}}">${{t.label}}<span class="cnt">(${{count}})</span></button>`;
+        return `<button class="tab-btn ${{active}}" data-tab="${{t.id}}">${{t.label}}${{countHtml}}</button>`;
       }}).join("");
 
       bar.querySelectorAll(".tab-btn").forEach(btn => {{
@@ -1747,7 +1958,232 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       renderCards(DATA.stores[currentStore]);
     }}
 
+    function renderCompareBoard(st) {{
+      const container = document.getElementById("cards-container");
+      const hintEl = document.getElementById("search-hint");
+      hintEl.style.display = "none";
+
+      // 收集全庫所有有單位價嘅 cat3 供自由下拉選擇
+      const allCat3Counts = {{}};
+      for (const row of DATA.catalog) {{
+        const c3 = row[5];
+        const ul = row[7];
+        if (c3 && ul) allCat3Counts[c3] = (allCat3Counts[c3] || 0) + 1;
+      }}
+      const allCat3List = Object.entries(allCat3Counts)
+        .filter(([, cnt]) => cnt >= 3)
+        .sort((a, b) => b[1] - a[1]);
+
+      const activePreset = COMPARE_PRESETS.find(p => p.id === cmpPresetId) || COMPARE_PRESETS[0];
+
+      // 從全庫篩出目標品類所有具單位價嘅貨品
+      const rawMatched = [];
+      for (const row of DATA.catalog) {{
+        const [code, brand, name, cat1, cat2, cat3, topic, unitLabel, storeMap] = row;
+        if (!unitLabel) continue;
+        if (cmpCustomCat3) {{
+          if (cat3 !== cmpCustomCat3) continue;
+        }} else {{
+          const fieldVal = activePreset.matchField === "cat2" ? cat2 : cat3;
+          if (fieldVal !== activePreset.matchVal) continue;
+        }}
+
+        let chosenStore = null;
+        let chosenArr = null;
+        if (cmpScope === "current_store") {{
+          if (!storeMap[currentStore]) continue;
+          chosenStore = currentStore;
+          chosenArr = storeMap[currentStore];
+        }} else {{
+          for (const [sc, arr] of Object.entries(storeMap)) {{
+            if (arr[4] === null || arr[4] === undefined) continue;
+            if (!chosenArr || arr[0] < chosenArr[0]) {{
+              chosenStore = sc;
+              chosenArr = arr;
+            }}
+          }}
+        }}
+        if (!chosenArr || chosenArr[4] === null || chosenArr[4] === undefined) continue;
+        const [eff, shelf, minQty, offerText, unitPrice, histMed] = chosenArr;
+        if (onlySingleBuy && minQty > 1) continue;
+        if (searchQuery) {{
+          const q = searchQuery.toLowerCase();
+          if (!name.toLowerCase().includes(q) && !(brand || "").toLowerCase().includes(q)) continue;
+        }}
+
+        rawMatched.push({{
+          code,
+          brand: brand || name.split(" ")[0],
+          name,
+          cat3,
+          unitLabel,
+          unitPrice,
+          storeCode: chosenStore,
+          storeLabel: DATA.store_labels[chosenStore] || chosenStore,
+          effective_price: eff,
+          shelf_price: shelf,
+          min_qty: minQty,
+          bundle_total: Math.round(eff * minQty * 100) / 100,
+          offer_text: offerText,
+          max_saving: Math.round(Math.max(0, shelf - eff, histMed ? (histMed - eff) : 0) * 100) / 100,
+        }});
+      }}
+
+      // 按單位分類，防止混雜比較（例：盒裝面紙有 100抽 vs 盒；廚房紙有 卷 vs 100張）
+      const unitCounts = {{}};
+      for (const r of rawMatched) {{
+        unitCounts[r.unitLabel] = (unitCounts[r.unitLabel] || 0) + 1;
+      }}
+      const unitKeys = Object.entries(unitCounts).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+      if (!cmpUnitFilter || !unitCounts[cmpUnitFilter]) {{
+        if (!cmpCustomCat3 && activePreset.defaultUnit && unitCounts[activePreset.defaultUnit]) {{
+          cmpUnitFilter = activePreset.defaultUnit;
+        }} else {{
+          cmpUnitFilter = unitKeys[0] || "";
+        }}
+      }}
+
+      let list = rawMatched
+        .filter(r => !cmpUnitFilter || r.unitLabel === cmpUnitFilter)
+        .sort((a, b) => a.unitPrice - b.unitPrice || a.effective_price - b.effective_price);
+
+      if (cmpBestPerBrand) {{
+        const seenB = new Set();
+        list = list.filter(r => {{
+          const bk = (r.brand || "").toLowerCase();
+          if (seenB.has(bk)) return false;
+          seenB.add(bk);
+          return true;
+        }});
+      }}
+
+      const sortedPrices = list.map(x => x.unitPrice);
+      const medianP = sortedPrices.length ? sortedPrices[Math.floor(sortedPrices.length / 2)] : 0;
+      const maxP = sortedPrices.length ? sortedPrices[sortedPrices.length - 1] : 1;
+
+      const presetsHtml = COMPARE_PRESETS.map(p => `
+        <button class="cmp-preset-btn ${{!cmpCustomCat3 && p.id === cmpPresetId ? "active" : ""}}" data-preset="${{p.id}}" type="button">${{p.label}}</button>
+      `).join("");
+
+      const customOpts = `<option value="">＋ 其他細分類（共 ${{allCat3List.length}} 類）</option>` +
+        allCat3List.map(([c3, cnt]) => `<option value="${{esc(c3)}}" ${{c3 === cmpCustomCat3 ? "selected" : ""}}>${{esc(c3)}} (${{cnt}})</option>`).join("");
+
+      const unitPillsHtml = unitKeys.length > 1
+        ? unitKeys.map(u => `<button class="chip ${{u === cmpUnitFilter ? "on" : ""}}" data-u="${{esc(u)}}" type="button">按每${{esc(u)}} (${{unitCounts[u]}})</button>`).join("")
+        : (cmpUnitFilter ? `<span style="font-size:0.8rem;color:var(--muted);font-weight:700;">比較標準：每${{esc(cmpUnitFilter)}}（共 ${{list.length}} 款）</span>` : "");
+
+      const rowsHtml = list.length ? list.map((it, idx) => {{
+        const barW = Math.max(8, Math.round((it.unitPrice / Math.max(0.01, maxP)) * 100));
+        const vsMed = medianP > 0 ? Math.round(((medianP - it.unitPrice) / medianP) * 100) : 0;
+        const barCol = idx === 0 ? "#059669" : (vsMed >= 10 ? "#0d9488" : (vsMed >= -10 ? "#d97706" : "#dc2626"));
+        const diffTxt = vsMed > 0 ? `平中位 ${{vsMed}}%` : (vsMed < 0 ? `貴中位 ${{Math.abs(vsMed)}}%` : "貼近中位");
+        const cartKey = `${{it.storeCode}}::${{it.code}}`;
+        const inCart = !!cart[cartKey];
+        return `
+          <div class="cmp-row ${{idx === 0 ? "best" : ""}}">
+            <div class="cmp-rank">${{idx === 0 ? "🥇" : "#" + (idx + 1)}}</div>
+            <div class="cmp-main">
+              <div class="cmp-name-line">
+                <span class="cmp-brand-badge">${{esc(it.brand)}}</span>
+                <span>${{esc(it.name)}}</span>
+              </div>
+              <div class="cmp-bar-wrap">
+                <div class="cmp-bar-track"><div class="cmp-bar-fill" style="width:${{barW}}%;background:${{barCol}};"></div></div>
+                <span class="cmp-diff" style="color:${{barCol}};">${{diffTxt}}</span>
+              </div>
+              <div class="cmp-meta">${{esc(fmtCartLinePrice(it))}}</div>
+            </div>
+            <div class="cmp-right">
+              <div class="cmp-unit-price">$${{it.unitPrice.toFixed(2)}}/${{esc(it.unitLabel)}}</div>
+              <div style="display:flex;gap:5px;align-items:center;">
+                <span class="cmp-store-pill">${{esc(it.storeLabel)}}</span>
+                <button class="cmp-add-btn ${{inCart ? "added" : ""}}" data-cidx="${{idx}}" type="button">${{inCart ? "✓ 已加" : "+ 清單"}}</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }}).join("") : `<div class="empty">目前篩選條件下未有同單位可比貨品，試下切換「全港9店比拼」或清除搜尋。</div>`;
+
+      container.innerHTML = `
+        <div class="cmp-board">
+          <div class="cmp-presets">${{presetsHtml}}</div>
+          <div class="cmp-toolbar">
+            <div class="cmp-scope-group">
+              <button class="chip ${{cmpScope === "all_stores" ? "on" : ""}}" id="cmp-scope-all" type="button">🌐 全港9店跨店比拼</button>
+              <button class="chip ${{cmpScope === "current_store" ? "on" : ""}}" id="cmp-scope-cur" type="button">🏪 只睇${{esc(st.label)}}</button>
+              <button class="chip ${{cmpBestPerBrand ? "on" : ""}}" id="cmp-per-brand" type="button">每牌子只睇最平1款</button>
+              <select class="cmp-sub-select" id="cmp-custom-select">${{customOpts}}</select>
+            </div>
+            <div class="cmp-unit-group">${{unitPillsHtml}}</div>
+          </div>
+          <div class="cmp-list">${{rowsHtml}}</div>
+        </div>
+      `;
+
+      container.querySelectorAll("[data-preset]").forEach(btn => {{
+        btn.onclick = () => {{
+          cmpPresetId = btn.dataset.preset;
+          cmpCustomCat3 = "";
+          cmpUnitFilter = "";
+          renderCompareBoard(st);
+        }};
+      }});
+      document.getElementById("cmp-custom-select").onchange = e => {{
+        cmpCustomCat3 = e.target.value;
+        cmpUnitFilter = "";
+        renderCompareBoard(st);
+      }};
+      document.getElementById("cmp-scope-all").onclick = () => {{
+        cmpScope = "all_stores";
+        renderCompareBoard(st);
+      }};
+      document.getElementById("cmp-scope-cur").onclick = () => {{
+        cmpScope = "current_store";
+        renderCompareBoard(st);
+      }};
+      document.getElementById("cmp-per-brand").onclick = () => {{
+        cmpBestPerBrand = !cmpBestPerBrand;
+        renderCompareBoard(st);
+      }};
+      container.querySelectorAll("[data-u]").forEach(btn => {{
+        btn.onclick = () => {{
+          cmpUnitFilter = btn.dataset.u;
+          renderCompareBoard(st);
+        }};
+      }});
+      container.querySelectorAll("[data-cidx]").forEach(btn => {{
+        btn.onclick = () => {{
+          const it = list[Number(btn.dataset.cidx)];
+          if (!it) return;
+          const key = `${{it.storeCode}}::${{it.code}}`;
+          if (cart[key]) {{
+            delete cart[key];
+          }} else {{
+            cart[key] = {{
+              key,
+              store: it.storeCode,
+              store_label: it.storeLabel,
+              code: it.code,
+              name: it.name,
+              effective_price: it.effective_price,
+              shelf_price: it.shelf_price,
+              min_qty: it.min_qty || 1,
+              bundle_total: it.bundle_total || it.effective_price,
+              offer_text: it.offer_text || "",
+              max_saving_total: Math.round((it.max_saving || 0) * (it.min_qty || 1) * 100) / 100,
+            }};
+          }}
+          saveCart();
+          renderCompareBoard(st);
+        }};
+      }});
+    }}
+
     function renderCards(st) {{
+      if (currentTab === "compare") {{
+        renderCompareBoard(st);
+        return;
+      }}
       const container = document.getElementById("cards-container");
       const hintEl = document.getElementById("search-hint");
       const rawItems = getItemsForTab(currentStore, currentTab);

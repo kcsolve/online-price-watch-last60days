@@ -397,10 +397,57 @@ def parse_best_offer(shelf_price: float, offers_for_store: List[Dict[str, Any]])
     return best
 
 
-def parse_unit_info(name_zh: str, name_en: str) -> Optional[UnitInfo]:
-    """從中英文商品名稱解析容量／重量／數量，轉換成可比較嘅標準單位。"""
+LIQUID_EQUIV_CATS = (
+    "沐浴露", "洗手液", "洗髮", "洗頭水", "護髮", "潤髮", "洗衣液", "柔順劑", "洗潔精",
+)
+
+
+def parse_unit_info(
+    name_zh: str, name_en: str, cat2: str = "", cat3: str = ""
+) -> Optional[UnitInfo]:
+    """從中英文商品名稱與分類解析標準比較單位（支援卷數、抽/張、ml/g液體統一、重量及數量）。"""
     zh = normalize_text(name_zh)
     en = normalize_text(name_en)
+    cat_ctx = f"{cat2} {cat3}"
+
+    # 0A) 廁紙／卷裝廚房紙：優先以「卷數」統一比價（避免誤食 (150克/卷) 或 (2000克) 而無法跨牌子比卷）
+    if any(k in cat_ctx for k in ("衛生紙", "廁紙", "廚房萬用紙")) or "卷裝" in zh:
+        m_rm = re.search(r"(\d+)\s*卷裝?\s*[xX\*×]\s*(\d+)", zh) or re.search(
+            r"(\d+)\s*[xX\*×]\s*(\d+)\s*卷", zh
+        )
+        if m_rm:
+            a, b = float(m_rm.group(1)), float(m_rm.group(2))
+            if a > 0 and b > 0:
+                return UnitInfo(quantity=a * b, unit_type="卷", display_label="每卷")
+        m_r = re.search(r"(\d+)\s*卷", zh) or re.search(r"(\d+)\s*rolls?\b", en, re.I)
+        if m_r:
+            val = float(m_r.group(1))
+            if val > 0:
+                return UnitInfo(quantity=val, unit_type="卷", display_label="每卷")
+
+    # 0B) 面紙／抹手紙／抽取式廚房紙：優先以「抽／張」（每100抽／每100張）統一比價
+    #     例：「(180抽 x 2層) 5包裝」-> 180 * 5 = 900抽（唔會誤乘「2層」！）
+    #     例：「250張X3」-> 750張；「70張 x 3包裝」-> 210張
+    m_pull = re.search(r"(\d+)\s*(抽|組|張)", zh)
+    if m_pull and (
+        any(k in cat_ctx for k in ("紙品", "面紙", "抹手紙", "廚房")) or m_pull.group(2) in ("抽", "張")
+    ):
+        per_unit = float(m_pull.group(1))
+        unit_char = "抽" if m_pull.group(2) in ("抽", "組") else "張"
+        # 搵外包裝數（例如「5包裝」「5盒裝」「x 3包裝」「X3」，排除「x 2層」「x 3層」）
+        pack_mult = 1.0
+        m_pack_after = re.search(r"(\d+)\s*(?:包|盒)裝?", zh)
+        m_x_num = re.search(rf"{int(per_unit)}\s*(?:抽|組|張)\s*[xX\*×]\s*(\d+)(?!\s*層)", zh)
+        if m_x_num:
+            pack_mult = float(m_x_num.group(1))
+        elif m_pack_after:
+            pack_mult = float(m_pack_after.group(1))
+        total_sheets = per_unit * pack_mult
+        if total_sheets > 0:
+            u_type = f"100{unit_char}"
+            return UnitInfo(quantity=total_sheets / 100.0, unit_type=u_type, display_label=f"每100{unit_char}")
+
+    liquid_equiv = any(k in cat_ctx for k in LIQUID_EQUIV_CATS)
 
     # 1) Multipack + metric unit: e.g. "6 x 330ml", "330ml x 6", "330毫升x6"
     for text in (en, zh):
@@ -411,7 +458,7 @@ def parse_unit_info(name_zh: str, name_en: str) -> Optional[UnitInfo]:
         )
         if m:
             mult, val, raw_u = float(m.group(1)), float(m.group(2)), m.group(3).lower()
-            return _normalize_metric(mult * val, raw_u)
+            return _normalize_metric(mult * val, raw_u, liquid_equiv=liquid_equiv)
 
         m = re.search(
             r"(\d+(?:\.\d+)?)\s*(ml|l|cl|g|gm|kg|毫升|公升|克|公斤|千克)\s*[xX\*×]\s*(\d+(?:\.\d+)?)",
@@ -420,7 +467,7 @@ def parse_unit_info(name_zh: str, name_en: str) -> Optional[UnitInfo]:
         )
         if m:
             val, raw_u, mult = float(m.group(1)), m.group(2).lower(), float(m.group(3))
-            return _normalize_metric(mult * val, raw_u)
+            return _normalize_metric(mult * val, raw_u, liquid_equiv=liquid_equiv)
 
     # 2) Single metric unit: e.g. "500ml", "1.5L", "5公斤", "510GM"
     for text in (en, zh):
@@ -432,7 +479,7 @@ def parse_unit_info(name_zh: str, name_en: str) -> Optional[UnitInfo]:
         if m:
             val, raw_u = float(m.group(1)), m.group(2).lower()
             if val > 0:
-                return _normalize_metric(val, raw_u)
+                return _normalize_metric(val, raw_u, liquid_equiv=liquid_equiv)
 
     # 3) Multipack count-based units (e.g. "50支 x 3", "80片 x 3", "3 x 12卷", "80pcs x 3")
     zh_count_units = "卷|隻|片|包|罐|支|粒|條|盒|個"
@@ -452,7 +499,7 @@ def parse_unit_info(name_zh: str, name_en: str) -> Optional[UnitInfo]:
         (r"(\d+)\s*rolls?\s*[xX\*×]\s*(\d+)", "卷"),
         (r"(\d+)\s*[xX\*×]\s*(\d+)\s*rolls?\b", "卷"),
         (r"(\d+)\s*slices?\s*[xX\*×]\s*(\d+)", "片"),
-        (r"(\d+)\s*(?:pcs?|pieces?|sheets?|'s)\s*[xX\*×]\s*(\d+)", "件"),
+        (r"(\d+)\s*(?:pcs?|pieces?|sheets?|'s)\s*[xX\*×]\s*(\d+)", "片"),
     ]
     for pat, label in en_multi_count:
         m_emc = re.search(pat, en, re.I)
@@ -484,7 +531,7 @@ def parse_unit_info(name_zh: str, name_en: str) -> Optional[UnitInfo]:
     en_count_map = [
         (r"(\d+)\s*rolls?\b", "卷"),
         (r"(\d+)\s*slices?\b", "片"),
-        (r"(\d+)\s*(?:pcs?|pieces?|'s)\b", "件"),
+        (r"(\d+)\s*(?:pcs?|pieces?|'s)\b", "片" if "濕紙巾" in cat_ctx or "衛生巾" in cat_ctx else "件"),
     ]
     for pat, label in en_count_map:
         m = re.search(pat, en, re.I)
@@ -496,18 +543,25 @@ def parse_unit_info(name_zh: str, name_en: str) -> Optional[UnitInfo]:
     return None
 
 
-def _normalize_metric(total_val: float, raw_u: str) -> Optional[UnitInfo]:
+def _normalize_metric(total_val: float, raw_u: str, liquid_equiv: bool = False) -> Optional[UnitInfo]:
     if total_val <= 0:
         return None
     if raw_u in ("ml", "毫升"):
-        return UnitInfo(quantity=total_val / 100.0, unit_type="100ml", display_label="每100ml")
+        lbl = "每100ml/g" if liquid_equiv else "每100ml"
+        return UnitInfo(quantity=total_val / 100.0, unit_type="100ml", display_label=lbl)
     if raw_u == "cl":
-        return UnitInfo(quantity=(total_val * 10.0) / 100.0, unit_type="100ml", display_label="每100ml")
+        lbl = "每100ml/g" if liquid_equiv else "每100ml"
+        return UnitInfo(quantity=(total_val * 10.0) / 100.0, unit_type="100ml", display_label=lbl)
     if raw_u in ("l", "公升"):
-        return UnitInfo(quantity=(total_val * 1000.0) / 100.0, unit_type="100ml", display_label="每100ml")
+        lbl = "每100ml/g" if liquid_equiv else "每100ml"
+        return UnitInfo(quantity=(total_val * 1000.0) / 100.0, unit_type="100ml", display_label=lbl)
     if raw_u in ("g", "gm", "克"):
+        if liquid_equiv:
+            return UnitInfo(quantity=total_val / 100.0, unit_type="100ml", display_label="每100ml/g")
         return UnitInfo(quantity=total_val / 100.0, unit_type="100g", display_label="每100g")
     if raw_u in ("kg", "公斤", "千克"):
+        if liquid_equiv:
+            return UnitInfo(quantity=(total_val * 1000.0) / 100.0, unit_type="100ml", display_label="每100ml/g")
         return UnitInfo(quantity=(total_val * 1000.0) / 100.0, unit_type="100g", display_label="每100g")
     return None
 
@@ -625,7 +679,7 @@ def analyze_store(
                 pa.beat_second_pct = (pa.beat_second_amount / pa.second_best_price) * 100.0
 
         # ---- #5 單位價解析 ----
-        unit = parse_unit_info(name_zh, name_en)
+        unit = parse_unit_info(name_zh, name_en, cat2=cat2, cat3=cat3)
         if unit and unit.quantity > 0:
             pa.unit = unit
             pa.unit_price = round(eff_price / unit.quantity, 2)
