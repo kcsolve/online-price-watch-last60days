@@ -7,10 +7,10 @@ on:
       - "web_generator.py"
       - "pricewatch_digest.py"
   schedule:
-    # 每日香港時間 11:30 (UTC 03:30)：靜音更新 GitHub Pages 網頁（唔發通知）
-    - cron: "30 3 * * *"
-    # 每日香港時間 17:30 (UTC 09:30)：更新網頁並發送 Telegram / Discord / Email 推送
-    - cron: "30 9 * * *"
+    # 每日香港時間約 11:17 (UTC 03:17，避開整點/半點排程擠塞)：靜音更新 GitHub Pages 網頁
+    - cron: "17 3 * * *"
+    # 每日香港時間約 17:17 (UTC 09:17)：更新網頁並發送 Telegram / Discord / Email 推送
+    - cron: "17 9 * * *"
   workflow_dispatch:
     inputs:
       stores:
@@ -63,9 +63,25 @@ jobs:
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
         run: |
-          if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event.schedule }}" = "30 3 * * *" ]; then
+          IS_DRY="false"
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event.schedule }}" = "17 3 * * *" ]; then
+            IS_DRY="true"
+          fi
+
+          {
+            echo "### 📡 執行狀態摘要"
+            echo "- 觸發方式：\`${{ github.event_name }}\`（排程：\`${{ github.event.schedule || 'manual/push' }}\`）"
+            echo "- 模式：$([ "$IS_DRY" = "true" ] && echo "靜音更新網頁 (--dry-run)" || echo "更新網頁 + 發送通知")"
+            echo "- \`TELEGRAM_BOT_TOKEN\`：$([ -n "$TELEGRAM_BOT_TOKEN" ] && echo "✅ 已設定" || echo "❌ 未設定（請喺 Repository secrets 加入，唔好放錯 Environment secrets）")"
+            echo "- \`TELEGRAM_CHAT_ID\`：$([ -n "$TELEGRAM_CHAT_ID" ] && echo "✅ 已設定" || echo "❌ 未設定")"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$IS_DRY" = "true" ]; then
             python3 pricewatch_digest.py --web-all-stores --dry-run
           else
+            if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+              echo "::warning::未偵測到 TELEGRAM_BOT_TOKEN 或 TELEGRAM_CHAT_ID！請到 Settings → Secrets and variables → Actions → Repository secrets 設定。"
+            fi
             python3 pricewatch_digest.py --web-all-stores
           fi
 

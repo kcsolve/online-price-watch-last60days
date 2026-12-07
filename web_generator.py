@@ -16,7 +16,9 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
-from typing import Any, Dict, List
+import re
+from collections import Counter
+from typing import Any, Dict, List, Tuple
 
 
 STORE_ACCENTS: Dict[str, str] = {
@@ -30,6 +32,150 @@ STORE_ACCENTS: Dict[str, str] = {
     "LUNGFUNG": "#4338ca",
     "SASA": "#db2777",
 }
+
+# 關鍵字主題分組規則（只比對 name + cat2 + cat3，避免 cat1 寬泛詞誤判）
+KEYWORD_TOPICS: List[Tuple[str, str, str]] = [
+    ("biscuit", "餅乾／曲奇", r"餅|曲奇|威化|蛋卷"),
+    ("snack", "薯片／零食", r"薯片|雪餅|米餅|堅果|花生|糖果|朱古力|紫菜|果仁|蝦片"),
+    ("coffee_tea", "咖啡／茶飲", r"咖啡|茶包|紅茶|綠茶|奶茶|烏龍|普洱|抹茶"),
+    ("drink", "汽水／飲品", r"汽水|可樂|果汁|豆奶|梳打水|電解質|能量飲|礦泉水|蒸餾水|飲品"),
+    ("dairy_egg", "奶類／牛油／蛋", r"牛奶|鮮奶|乳酪|芝士|牛油|雞蛋|啡蛋|白蛋|蛋"),
+    ("noodle", "粉麵／意粉", r"即食麵|撈麵|意粉|通粉|米粉|河粉|烏冬|拉麵|公仔麵|伊麵|出前一丁"),
+    ("sauce_cook", "煮食／醬料", r"豉油|醬油|蠔油|醋|鹽|糖漿|砂糖|雞粉|湯底|咖喱|醬|調味"),
+    ("rice_oil_can", "米／食油／罐頭", r"絲苗|香米|白米|食油|橄欖油|花生油|芥花籽油|粟米油|吞拿魚|午餐肉|火腿|罐頭"),
+    ("tissue", "紙巾／廁紙", r"衛生紙|廁紙|紙巾|面紙|抹手紙|濕巾|濕紙巾"),
+    ("clean_home", "洗衣／家居", r"洗衣|柔順|洗潔精|漂白|清潔|除菌|保鮮|密實袋|電池|鋁箔"),
+    ("personal", "個人護理", r"牙膏|牙線|牙刷|洗髮|洗頭|沐浴|洗面|潔面|護髮|潤膚|面膜|衛生巾|護墊|爽身"),
+    ("alcohol", "酒類", r"紅酒|白酒|啤酒|威士忌|清酒|梅酒|氣泡酒|香檳|氈酒|伏特加"),
+    ("baby_pet", "嬰兒／寵物", r"尿片|學習褲|奶粉|米糊|嬰兒|貓糧|狗糧|寵物"),
+]
+
+HEAT_TAG_DEFS: List[Tuple[str, str, str, str]] = [
+    ("hist_low", "🔥 破歷史低價", "hist_low", "#ef4444"),
+    ("unique", "🏆 獨市最平", "unique", "#10b981"),
+    ("bogo", "🎁 買一送一／贈品", "bogo", "#f59e0b"),
+    ("bundle", "💰 多買折實", "overall", "#3b82f6"),
+    ("unit", "⚖️ 單位性價比王", "unit", "#8b5cf6"),
+]
+
+
+def _classify_keyword(pa: Any) -> Tuple[str, str, str]:
+    txt = f"{pa.name} {pa.cat2} {pa.cat3}"
+    for kw_id, label, pattern in KEYWORD_TOPICS:
+        if re.search(pattern, txt):
+            return kw_id, label, pattern
+    return "other", "其他百貨", ""
+
+
+def _build_store_heatmap(res: Dict[str, Any]) -> Dict[str, Any]:
+    """計算單一超市嘅優惠熱度流向（促銷 Tag → 關鍵字主題）及各關鍵字佔比與平均跌幅。"""
+    hot_items = [
+        a
+        for a in res.get("all_analyses", [])
+        if not a.is_fake_promo
+        and (
+            a.is_hist_low
+            or (a.beat_second_amount >= 4.0 and a.beat_second_pct >= 10.0)
+            or a.offer.is_gift_or_bogo
+            or a.offer_discount_pct >= 10.0
+            or (a.cat_unit_rank == 1 and a.cat_unit_total >= 4 and a.unit_vs_median_pct >= 25.0)
+        )
+    ]
+
+    tag_counts: Counter = Counter()
+    tag_discs: Dict[str, List[float]] = {}
+    kw_counts: Counter = Counter()
+    kw_discs: Dict[str, List[float]] = {}
+    kw_meta: Dict[str, Tuple[str, str]] = {}
+    flow_counts: Counter = Counter()
+    flow_discs: Dict[Tuple[str, str], List[float]] = {}
+
+    for pa in hot_items:
+        kw_id, kw_label, kw_pat = _classify_keyword(pa)
+        kw_meta[kw_id] = (kw_label, kw_pat)
+        disc = max(pa.offer_discount_pct, pa.beat_second_pct, pa.vs_hist_median_pct, 0.0)
+
+        kw_counts[kw_id] += 1
+        kw_discs.setdefault(kw_id, []).append(disc)
+
+        # 決定所屬熱度 Tag（可歸入多個促銷維度以真實反映流向）
+        item_tags: List[str] = []
+        if pa.is_hist_low:
+            item_tags.append("hist_low")
+        if pa.beat_second_amount >= 4.0 and pa.beat_second_pct >= 12.0:
+            item_tags.append("unique")
+        if pa.offer.is_gift_or_bogo:
+            item_tags.append("bogo")
+        elif pa.offer.min_qty > 1 and pa.offer_discount_pct >= 10.0:
+            item_tags.append("bundle")
+        if pa.cat_unit_rank == 1 and pa.cat_unit_total >= 4 and pa.unit_vs_median_pct >= 25.0:
+            item_tags.append("unit")
+
+        if not item_tags:
+            item_tags.append("bundle")
+
+        for tid in item_tags:
+            tag_counts[tid] += 1
+            tag_discs.setdefault(tid, []).append(disc)
+            flow_counts[(tid, kw_id)] += 1
+            flow_discs.setdefault((tid, kw_id), []).append(disc)
+
+    hot_total = len(hot_items)
+    total_tag_hits = sum(tag_counts.values()) or 1
+
+    tags_out: List[Dict[str, Any]] = []
+    for tid, label, tab_id, color in HEAT_TAG_DEFS:
+        cnt = tag_counts.get(tid, 0)
+        if cnt <= 0:
+            continue
+        avg_d = sum(tag_discs[tid]) / len(tag_discs[tid]) if tag_discs.get(tid) else 0.0
+        tags_out.append(
+            {
+                "id": tid,
+                "label": label,
+                "tab": tab_id,
+                "color": color,
+                "count": cnt,
+                "share": round(cnt / total_tag_hits * 100.0, 1),
+                "avg_disc": round(avg_d, 1),
+            }
+        )
+
+    # Top 8 熱門關鍵字（把「其他」放後）
+    ordered_kws = sorted(
+        kw_counts.items(),
+        key=lambda x: (x[0] == "other", -x[1]),
+    )[:8]
+    top_kw_ids = {k for k, _ in ordered_kws}
+
+    kws_out: List[Dict[str, Any]] = []
+    for kw_id, cnt in ordered_kws:
+        label, pat = kw_meta[kw_id]
+        avg_d = sum(kw_discs[kw_id]) / len(kw_discs[kw_id]) if kw_discs.get(kw_id) else 0.0
+        kws_out.append(
+            {
+                "id": kw_id,
+                "label": label,
+                "regex": pat,
+                "count": cnt,
+                "share": round(cnt / max(1, hot_total) * 100.0, 1),
+                "avg_disc": round(avg_d, 1),
+            }
+        )
+
+    flows_out: List[List[Any]] = []
+    for (tid, kw_id), cnt in flow_counts.most_common():
+        if kw_id not in top_kw_ids or cnt <= 0:
+            continue
+        avg_d = sum(flow_discs[(tid, kw_id)]) / len(flow_discs[(tid, kw_id)])
+        flows_out.append([tid, kw_id, cnt, round(avg_d, 1)])
+
+    return {
+        "hot_total": hot_total,
+        "tags": tags_out,
+        "keywords": kws_out,
+        "flows": flows_out,
+    }
 
 
 def _calc_max_saving(pa: Any) -> float:
@@ -158,6 +304,7 @@ def build_web_payload(
             "label": res["store_label"],
             "accent": STORE_ACCENTS.get(code, "#2563eb"),
             "total": res["total_products"],
+            "heat": _build_store_heatmap(res),
             "tabs": {
                 "overall": [_serialize_item(x, store_labels) for x in res["top_overall"][:max_per_tab]],
                 "hist_low": [_serialize_item(x, store_labels) for x in res["hist_lows"][:max_per_tab]],
@@ -297,6 +444,180 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       border-color: var(--accent);
       color: #fff;
       box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14);
+    }}
+    /* Heat flow & keyword share panel */
+    .heat-panel {{
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      box-shadow: var(--shadow);
+      margin-bottom: 12px;
+    }}
+    .heat-head {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }}
+    .heat-title {{
+      font-size: 0.96rem;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }}
+    .heat-sub {{
+      font-size: 0.78rem;
+      color: var(--muted);
+      font-weight: 500;
+    }}
+    .heat-toggle {{
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--muted);
+      padding: 4px 10px;
+      border-radius: 8px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+    }}
+    .heat-body {{
+      margin-top: 12px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 14px;
+      align-items: stretch;
+    }}
+    .heat-body.collapsed {{ display: none; }}
+    .flow-box, .kw-box {{
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }}
+    .box-label {{
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }}
+    .flow-svg-wrap {{
+      width: 100%;
+      overflow-x: auto;
+    }}
+    .flow-svg {{
+      width: 100%;
+      min-width: 340px;
+      height: auto;
+      display: block;
+    }}
+    .flow-ribbon {{
+      transition: opacity 0.16s ease;
+      cursor: pointer;
+    }}
+    .flow-node {{
+      cursor: pointer;
+      transition: opacity 0.16s ease;
+    }}
+    .flow-info {{
+      font-size: 0.78rem;
+      color: var(--muted);
+      min-height: 20px;
+      padding: 4px 8px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }}
+    .kw-grid {{
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }}
+    .kw-tile {{
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 10px;
+      cursor: pointer;
+      text-align: left;
+      background: var(--surface);
+      color: var(--text);
+      transition: transform 0.12s ease, border-color 0.12s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }}
+    .kw-tile:hover {{
+      transform: translateY(-1px);
+      border-color: var(--accent);
+    }}
+    .kw-tile.active {{
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent);
+    }}
+    .kw-top {{
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 6px;
+      font-size: 0.84rem;
+      font-weight: 700;
+    }}
+    .kw-share {{
+      font-size: 0.8rem;
+      font-weight: 800;
+    }}
+    .kw-bar-bg {{
+      height: 5px;
+      border-radius: 999px;
+      background: var(--border);
+      overflow: hidden;
+    }}
+    .kw-bar-fill {{
+      height: 100%;
+      border-radius: 999px;
+    }}
+    .kw-meta {{
+      font-size: 0.73rem;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+    }}
+    .heat-legend {{
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.72rem;
+      color: var(--muted);
+      margin-top: auto;
+      padding-top: 2px;
+    }}
+    .legend-grad {{
+      height: 6px;
+      width: 72px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #3b82f6, #f59e0b, #ef4444);
+    }}
+    .kw-active-chip {{
+      border: 1px solid var(--accent);
+      background: rgba(239, 68, 68, 0.12);
+      color: var(--danger);
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 700;
+      cursor: pointer;
+    }}
+    @media (max-width: 820px) {{
+      .heat-body {{
+        grid-template-columns: 1fr;
+      }}
     }}
     .controls {{
       background: var(--surface);
@@ -729,6 +1050,38 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       <div class="store-bar" id="store-bar"></div>
     </header>
 
+    <section class="heat-panel" id="heat-panel">
+      <div class="heat-head">
+        <div class="heat-title">
+          🔥 今日優惠熱度流向 &amp; 關鍵字佔比
+          <span class="heat-sub" id="heat-sub"></span>
+        </div>
+        <button class="heat-toggle" id="btn-toggle-heat" type="button">收合熱度圖</button>
+      </div>
+      <div class="heat-body" id="heat-body">
+        <div class="flow-box">
+          <div class="box-label">
+            <span>促銷 Tag 熱度流向 → 熱門關鍵字（點擊即篩選）</span>
+            <span>線寬 = 佔比</span>
+          </div>
+          <div class="flow-svg-wrap" id="flow-svg-wrap"></div>
+          <div class="flow-info" id="flow-info">💡 滑鼠移到或點擊任何 Tag／流向／關鍵字，即可查看詳細佔比並即時篩選下方貨品。</div>
+        </div>
+        <div class="kw-box">
+          <div class="box-label">
+            <span>🌡️ 關鍵字熱度矩陣（佔比 % &amp; 平均跌幅）</span>
+            <span>點擊篩選</span>
+          </div>
+          <div class="kw-grid" id="kw-grid"></div>
+          <div class="heat-legend">
+            <span>熱度（平均跌幅）：低</span>
+            <span class="legend-grad"></span>
+            <span>高（深紅最猛）</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="controls">
       <div class="tabs" id="tab-bar"></div>
       <div class="filter-row">
@@ -748,6 +1101,7 @@ def render_static_html(payload: Dict[str, Any]) -> str:
         <button class="chip" id="chip-single" type="button">只睇單買即減（唔使買多件）</button>
         <button class="chip" id="chip-no-alcohol" type="button">隱藏酒類</button>
         <button class="chip" id="chip-no-baby-pet" type="button">隱藏嬰兒／寵物</button>
+        <button class="kw-active-chip" id="chip-kw-clear" type="button" style="display:none;"></button>
       </div>
       <p class="tab-desc" id="tab-desc"></p>
     </section>
@@ -807,17 +1161,19 @@ def render_static_html(payload: Dict[str, Any]) -> str:
     let searchQuery = "";
     let selectedCat = "";
     let sortMode = "default";
+    let activeKeyword = null; // {{ id, label, regex }}
 
     const prefs = JSON.parse(localStorage.getItem("hk_pw_prefs") || "{{}}");
     let onlySingleBuy = !!prefs.onlySingleBuy;
     let hideAlcohol = !!prefs.hideAlcohol;
     let hideBabyPet = !!prefs.hideBabyPet;
+    let heatCollapsed = !!prefs.heatCollapsed;
 
     // Shopping list persisted in localStorage: key = store::code
     let cart = JSON.parse(localStorage.getItem("hk_pw_cart") || "{{}}");
 
     function savePrefs() {{
-      localStorage.setItem("hk_pw_prefs", JSON.stringify({{ onlySingleBuy, hideAlcohol, hideBabyPet }}));
+      localStorage.setItem("hk_pw_prefs", JSON.stringify({{ onlySingleBuy, hideAlcohol, hideBabyPet, heatCollapsed }}));
     }}
 
     function saveCart() {{
@@ -899,6 +1255,240 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       document.getElementById("chip-single").classList.toggle("on", onlySingleBuy);
       document.getElementById("chip-no-alcohol").classList.toggle("on", hideAlcohol);
       document.getElementById("chip-no-baby-pet").classList.toggle("on", hideBabyPet);
+      const kwChip = document.getElementById("chip-kw-clear");
+      if (activeKeyword) {{
+        kwChip.style.display = "inline-block";
+        kwChip.textContent = `🔥 關鍵字：${{activeKeyword.label}} ✕`;
+      }} else {{
+        kwChip.style.display = "none";
+      }}
+    }}
+
+    function heatColor(avgDisc) {{
+      if (avgDisc >= 35) return "#dc2626";
+      if (avgDisc >= 28) return "#ea580c";
+      if (avgDisc >= 22) return "#d97706";
+      if (avgDisc >= 15) return "#0d9488";
+      return "#3b82f6";
+    }}
+
+    function selectKeywordFilter(kwObj, switchToTab) {{
+      if (activeKeyword && activeKeyword.id === kwObj.id && !switchToTab) {{
+        activeKeyword = null;
+      }} else {{
+        activeKeyword = kwObj;
+        if (switchToTab) {{
+          currentTab = switchToTab;
+        }} else if (currentTab === "overall") {{
+          currentTab = "all";
+        }}
+      }}
+      selectedCat = "";
+      renderAll();
+    }}
+
+    function renderHeatPanel(st) {{
+      const panel = document.getElementById("heat-panel");
+      const body = document.getElementById("heat-body");
+      const toggleBtn = document.getElementById("btn-toggle-heat");
+      const heat = st.heat;
+
+      if (!heat || !heat.hot_total || !heat.tags.length || !heat.keywords.length) {{
+        panel.style.display = "none";
+        return;
+      }}
+      panel.style.display = "block";
+      document.getElementById("heat-sub").textContent = `（共 ${{heat.hot_total}} 件熱門優惠）`;
+      body.classList.toggle("collapsed", heatCollapsed);
+      toggleBtn.textContent = heatCollapsed ? "展開熱度圖" : "收合熱度圖";
+
+      if (heatCollapsed) return;
+
+      // 1) Render Interactive SVG Sankey Flow (Left Tags -> Right Keywords)
+      const W = 540;
+      const H = 264;
+      const padY = 10;
+      const nodeGap = 7;
+      const leftX = 4;
+      const nodeW = 128;
+      const rightX = W - nodeW - 4;
+      const x1 = leftX + nodeW;
+      const x2 = rightX;
+      const cx1 = x1 + (x2 - x1) * 0.42;
+      const cx2 = x2 - (x2 - x1) * 0.42;
+
+      const tags = heat.tags;
+      const kws = heat.keywords;
+      const flows = heat.flows;
+
+      const leftTotal = tags.reduce((s, t) => s + t.count, 0) || 1;
+      const rightFlowTotals = {{}};
+      for (const [, kid, cnt] of flows) {{
+        rightFlowTotals[kid] = (rightFlowTotals[kid] || 0) + cnt;
+      }}
+      const rightTotal = kws.reduce((s, k) => s + (rightFlowTotals[k.id] || k.count), 0) || 1;
+
+      const availL = H - padY * 2 - nodeGap * Math.max(0, tags.length - 1);
+      const availR = H - padY * 2 - nodeGap * Math.max(0, kws.length - 1);
+
+      const leftPos = {{}};
+      let cy = padY;
+      for (const t of tags) {{
+        const h = Math.max(22, (t.count / leftTotal) * availL);
+        leftPos[t.id] = {{ y: cy, h, outY: cy, item: t }};
+        cy += h + nodeGap;
+      }}
+      // Normalize if min-height pushed total beyond H
+      const maxL = cy - nodeGap + padY;
+
+      const rightPos = {{}};
+      cy = padY;
+      for (const k of kws) {{
+        const wVal = rightFlowTotals[k.id] || k.count;
+        const h = Math.max(20, (wVal / rightTotal) * availR);
+        rightPos[k.id] = {{ y: cy, h, inY: cy, flowSum: wVal, item: k }};
+        cy += h + nodeGap;
+      }}
+      const maxR = cy - nodeGap + padY;
+      const svgH = Math.max(H, Math.ceil(Math.max(maxL, maxR)));
+
+      const ribbonEls = [];
+      for (let i = 0; i < flows.length; i++) {{
+        const [tid, kid, cnt, avgD] = flows[i];
+        const lp = leftPos[tid];
+        const rp = rightPos[kid];
+        if (!lp || !rp) continue;
+        const lh = Math.max(2, (cnt / lp.item.count) * lp.h);
+        const rh = Math.max(2, (cnt / Math.max(1, rp.flowSum)) * rp.h);
+        const ly0 = lp.outY;
+        const ly1 = Math.min(lp.y + lp.h, ly0 + lh);
+        lp.outY = ly1;
+        const ry0 = rp.inY;
+        const ry1 = Math.min(rp.y + rp.h, ry0 + rh);
+        rp.inY = ry1;
+
+        const d = `M ${{x1}} ${{ly0.toFixed(1)}} C ${{cx1.toFixed(1)}} ${{ly0.toFixed(1)}}, ${{cx2.toFixed(1)}} ${{ry0.toFixed(1)}}, ${{x2}} ${{ry0.toFixed(1)}} L ${{x2}} ${{ry1.toFixed(1)}} C ${{cx2.toFixed(1)}} ${{ry1.toFixed(1)}}, ${{cx1.toFixed(1)}} ${{ly1.toFixed(1)}}, ${{x1}} ${{ly1.toFixed(1)}} Z`;
+        ribbonEls.push(
+          `<path class="flow-ribbon" data-tid="${{tid}}" data-kid="${{kid}}" data-cnt="${{cnt}}" data-disc="${{avgD}}" d="${{d}}" fill="${{lp.item.color}}" opacity="0.34" />`
+        );
+      }}
+
+      const leftNodeEls = tags.map(t => {{
+        const p = leftPos[t.id];
+        const midY = p.y + p.h / 2;
+        return `
+          <g class="flow-node" data-side="left" data-tid="${{t.id}}" data-tab="${{t.tab}}">
+            <rect x="${{leftX}}" y="${{p.y.toFixed(1)}}" width="${{nodeW}}" height="${{p.h.toFixed(1)}}" rx="6" fill="${{t.color}}" opacity="0.9" />
+            <text x="${{leftX + 7}}" y="${{(midY + 4).toFixed(1)}}" fill="#fff" font-size="11" font-weight="700">${{esc(t.label)}}</text>
+            <text x="${{leftX + nodeW - 6}}" y="${{(midY + 4).toFixed(1)}}" fill="#fff" font-size="10.5" font-weight="700" text-anchor="end">${{t.share}}%</text>
+          </g>
+        `;
+      }}).join("");
+
+      const rightNodeEls = kws.map(k => {{
+        const p = rightPos[k.id];
+        const midY = p.y + p.h / 2;
+        const col = heatColor(k.avg_disc);
+        const isAct = activeKeyword && activeKeyword.id === k.id;
+        return `
+          <g class="flow-node" data-side="right" data-kid="${{k.id}}">
+            <rect x="${{rightX}}" y="${{p.y.toFixed(1)}}" width="${{nodeW}}" height="${{p.h.toFixed(1)}}" rx="6" fill="${{col}}" opacity="${{isAct ? "1" : "0.86"}}" stroke="${{isAct ? "#fff" : "none"}}" stroke-width="${{isAct ? "2" : "0"}}" />
+            <text x="${{rightX + 7}}" y="${{(midY + 4).toFixed(1)}}" fill="#fff" font-size="11" font-weight="700">${{esc(k.label)}}</text>
+            <text x="${{rightX + nodeW - 6}}" y="${{(midY + 4).toFixed(1)}}" fill="#fff" font-size="10.5" font-weight="700" text-anchor="end">${{k.share}}%</text>
+          </g>
+        `;
+      }}).join("");
+
+      const svgWrap = document.getElementById("flow-svg-wrap");
+      svgWrap.innerHTML = `<svg class="flow-svg" viewBox="0 0 ${{W}} ${{svgH}}" role="img" aria-label="優惠熱度流向圖">${{ribbonEls.join("")}}${{leftNodeEls}}${{rightNodeEls}}</svg>`;
+
+      const infoEl = document.getElementById("flow-info");
+      const defaultInfo = "💡 滑鼠移到或點擊任何 Tag／流向／關鍵字，即可查看詳細佔比並即時篩選下方貨品。";
+      const tagMap = Object.fromEntries(tags.map(t => [t.id, t]));
+      const kwMap = Object.fromEntries(kws.map(k => [k.id, k]));
+
+      const allRibbons = svgWrap.querySelectorAll(".flow-ribbon");
+      function resetFlowHighlight() {{
+        allRibbons.forEach(r => r.setAttribute("opacity", "0.34"));
+        infoEl.textContent = defaultInfo;
+      }}
+
+      allRibbons.forEach(r => {{
+        r.addEventListener("mouseenter", () => {{
+          const tid = r.dataset.tid;
+          const kid = r.dataset.kid;
+          allRibbons.forEach(x => x.setAttribute("opacity", x === r ? "0.88" : "0.1"));
+          const t = tagMap[tid];
+          const k = kwMap[kid];
+          const pctOfTag = Math.round((Number(r.dataset.cnt) / Math.max(1, t.count)) * 100);
+          infoEl.innerHTML = `<strong>${{esc(t.label)}}</strong> → <strong>${{esc(k.label)}}</strong>：<b>${{r.dataset.cnt}} 件</b>（佔該標籤 ${{pctOfTag}}%，平均跌幅 -${{r.dataset.disc}}%）`;
+        }});
+        r.addEventListener("mouseleave", resetFlowHighlight);
+        r.addEventListener("click", () => {{
+          const t = tagMap[r.dataset.tid];
+          const k = kwMap[r.dataset.kid];
+          if (k) selectKeywordFilter(k, t ? t.tab : "all");
+        }});
+      }});
+
+      svgWrap.querySelectorAll(".flow-node").forEach(n => {{
+        n.addEventListener("mouseenter", () => {{
+          if (n.dataset.side === "left") {{
+            const tid = n.dataset.tid;
+            const t = tagMap[tid];
+            allRibbons.forEach(r => r.setAttribute("opacity", r.dataset.tid === tid ? "0.78" : "0.1"));
+            infoEl.innerHTML = `<strong>${{esc(t.label)}}</strong>：共 <b>${{t.count}} 件</b>（熱度佔比 ${{t.share}}%，平均跌幅 -${{t.avg_disc}}%）— 點擊切換分頁`;
+          }} else {{
+            const kid = n.dataset.kid;
+            const k = kwMap[kid];
+            allRibbons.forEach(r => r.setAttribute("opacity", r.dataset.kid === kid ? "0.78" : "0.1"));
+            infoEl.innerHTML = `<strong>${{esc(k.label)}}</strong>：共 <b>${{k.count}} 件</b>（佔今日優惠 ${{k.share}}%，平均跌幅 -${{k.avg_disc}}%）— 點擊篩選貨品`;
+          }}
+        }});
+        n.addEventListener("mouseleave", resetFlowHighlight);
+        n.addEventListener("click", () => {{
+          if (n.dataset.side === "left") {{
+            currentTab = n.dataset.tab || "overall";
+            activeKeyword = null;
+            selectedCat = "";
+            renderAll();
+          }} else {{
+            const k = kwMap[n.dataset.kid];
+            if (k) selectKeywordFilter(k, null);
+          }}
+        }});
+      }});
+
+      // 2) Render Heat Share Keyword Grid
+      const maxShare = Math.max(...kws.map(k => k.share), 1);
+      const kwGrid = document.getElementById("kw-grid");
+      kwGrid.innerHTML = kws.map(k => {{
+        const col = heatColor(k.avg_disc);
+        const barW = Math.max(10, Math.round((k.share / maxShare) * 100));
+        const isAct = activeKeyword && activeKeyword.id === k.id;
+        return `
+          <button class="kw-tile ${{isAct ? "active" : ""}}" data-kid="${{k.id}}" type="button" style="border-left:4px solid ${{col}};">
+            <div class="kw-top">
+              <span>${{esc(k.label)}}</span>
+              <span class="kw-share" style="color:${{col}};">${{k.share}}%</span>
+            </div>
+            <div class="kw-bar-bg">
+              <div class="kw-bar-fill" style="width:${{barW}}%;background:${{col}};"></div>
+            </div>
+            <div class="kw-meta">
+              <span>${{k.count}} 件</span>
+              <span>均跌 -${{Math.round(k.avg_disc)}}%</span>
+            </div>
+          </button>
+        `;
+      }}).join("");
+
+      kwGrid.querySelectorAll(".kw-tile").forEach(btn => {{
+        btn.addEventListener("click", () => {{
+          const k = kwMap[btn.dataset.kid];
+          if (k) selectKeywordFilter(k, null);
+        }});
+      }});
     }}
 
     function renderStores() {{
@@ -914,6 +1504,7 @@ def render_static_html(payload: Dict[str, Any]) -> str:
           currentStore = btn.dataset.store;
           localStorage.setItem("hk_pw_store", currentStore);
           selectedCat = "";
+          activeKeyword = null;
           renderAll();
         }});
       }});
@@ -965,6 +1556,10 @@ def render_static_html(payload: Dict[str, Any]) -> str:
 
       if (selectedCat) {{
         items = items.filter(i => i.cat1 === selectedCat);
+      }}
+      if (activeKeyword && activeKeyword.regex) {{
+        const reKw = new RegExp(activeKeyword.regex);
+        items = items.filter(i => reKw.test(`${{i.name || ""}} ${{i.cat2 || ""}} ${{i.cat3 || ""}}`));
       }}
       if (onlySingleBuy) {{
         items = items.filter(i => (i.min_qty || 1) === 1);
@@ -1235,6 +1830,7 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       syncChipsUI();
       renderStores();
       renderHeader(st);
+      renderHeatPanel(st);
       renderTabs(st);
       renderCategorySelect(st);
       renderCards(st);
@@ -1271,6 +1867,15 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       savePrefs();
       syncChipsUI();
       renderCards(DATA.stores[currentStore]);
+    }};
+    document.getElementById("chip-kw-clear").onclick = () => {{
+      activeKeyword = null;
+      renderAll();
+    }};
+    document.getElementById("btn-toggle-heat").onclick = () => {{
+      heatCollapsed = !heatCollapsed;
+      savePrefs();
+      renderHeatPanel(DATA.stores[currentStore]);
     }};
 
     document.getElementById("btn-open-modal").onclick = () => {{
