@@ -33,23 +33,6 @@ STORE_ACCENTS: Dict[str, str] = {
     "SASA": "#db2777",
 }
 
-# 關鍵字主題分組規則（只比對 name + cat2 + cat3，避免 cat1 寬泛詞誤判）
-KEYWORD_TOPICS: List[Tuple[str, str, str]] = [
-    ("biscuit", "餅乾／曲奇", r"餅|曲奇|威化|蛋卷"),
-    ("snack", "薯片／零食", r"薯片|雪餅|米餅|堅果|花生|糖果|朱古力|紫菜|果仁|蝦片"),
-    ("coffee_tea", "咖啡／茶飲", r"咖啡|茶包|紅茶|綠茶|奶茶|烏龍|普洱|抹茶"),
-    ("drink", "汽水／飲品", r"汽水|可樂|果汁|豆奶|梳打水|電解質|能量飲|礦泉水|蒸餾水|飲品"),
-    ("dairy_egg", "奶類／牛油／蛋", r"牛奶|鮮奶|乳酪|芝士|牛油|雞蛋|啡蛋|白蛋|蛋"),
-    ("noodle", "粉麵／意粉", r"即食麵|撈麵|意粉|通粉|米粉|河粉|烏冬|拉麵|公仔麵|伊麵|出前一丁"),
-    ("sauce_cook", "煮食／醬料", r"豉油|醬油|蠔油|醋|鹽|糖漿|砂糖|雞粉|湯底|咖喱|醬|調味"),
-    ("rice_oil_can", "米／食油／罐頭", r"絲苗|香米|白米|食油|橄欖油|花生油|芥花籽油|粟米油|吞拿魚|午餐肉|火腿|罐頭"),
-    ("tissue", "紙巾／廁紙", r"衛生紙|廁紙|紙巾|面紙|抹手紙|濕巾|濕紙巾"),
-    ("clean_home", "洗衣／家居", r"洗衣|柔順|洗潔精|漂白|清潔|除菌|保鮮|密實袋|電池|鋁箔"),
-    ("personal", "個人護理", r"牙膏|牙線|牙刷|洗髮|洗頭|沐浴|洗面|潔面|護髮|潤膚|面膜|衛生巾|護墊|爽身"),
-    ("alcohol", "酒類", r"紅酒|白酒|啤酒|威士忌|清酒|梅酒|氣泡酒|香檳|氈酒|伏特加"),
-    ("baby_pet", "嬰兒／寵物", r"尿片|學習褲|奶粉|米糊|嬰兒|貓糧|狗糧|寵物"),
-]
-
 HEAT_TAG_DEFS: List[Tuple[str, str, str, str]] = [
     ("hist_low", "🔥 破歷史低價", "hist_low", "#ef4444"),
     ("unique", "🏆 獨市最平", "unique", "#10b981"),
@@ -59,16 +42,51 @@ HEAT_TAG_DEFS: List[Tuple[str, str, str, str]] = [
 ]
 
 
-def _classify_keyword(pa: Any) -> Tuple[str, str, str]:
-    txt = f"{pa.name} {pa.cat2} {pa.cat3}"
-    for kw_id, label, pattern in KEYWORD_TOPICS:
-        if re.search(pattern, txt):
-            return kw_id, label, pattern
-    return "other", "其他百貨", ""
+def _classify_topic_by_category(cat1: str, cat2: str, cat3: str = "") -> Tuple[str, str]:
+    """嚴格以消委會官方 cat1 / cat2 分類先行歸組，避免「綠茶潔面乳」誤入茶飲或「牛奶餅」誤入牛奶。"""
+    c1 = cat1 or ""
+    c2 = cat2 or ""
+    if "酒類" in c1:
+        return ("alcohol", "酒類")
+    if "奶粉" in c1 or "嬰兒" in c1:
+        return ("baby", "奶粉／嬰兒")
+    if "個人護理" in c1:
+        return ("personal", "個人護理")
+    if "麵包" in c1:
+        return ("bakery", "麵包／早餐")
+    if "奶類" in c1:
+        return ("dairy", "奶類／蛋類")
+    if "飲品" in c1:
+        if "咖啡" in c2 or "茶" in c2:
+            return ("coffee_tea", "咖啡／茶飲")
+        return ("drink", "飲品／汽水")
+    if "糖果" in c1 or "餅乾" in c1:
+        if "餅乾" in c2:
+            return ("biscuit", "餅乾／曲奇")
+        return ("snack", "零食／糖果")
+    if "家居" in c1 or "寵物" in c1:
+        if "紙品" in c2:
+            return ("tissue", "紙巾／紙品")
+        if "洗衣" in c2 or "清潔" in c2:
+            return ("clean", "洗衣／清潔")
+        return ("home", "家居／寵物")
+    if "米" in c1 and "食油" in c1:
+        if "罐頭" in c2:
+            return ("canned", "罐頭食品")
+        if "米" in c2 or "食用油" in c2 or "煮食油" in c2:
+            return ("rice_oil", "米／食油")
+        return ("fresh_frozen", "海產／蔬果肉類")
+    if "粉麵" in c1 or "煮食" in c1:
+        if "調味" in c2 or "煮食用料" in c2:
+            return ("sauce", "調味／煮食")
+        if "麵" in c2 or "粉" in c2:
+            return ("noodle", "粉麵／意粉")
+        return ("frozen_bake", "急凍／烘焙")
+    return ("other", "其他百貨")
 
 
 def _build_store_heatmap(res: Dict[str, Any]) -> Dict[str, Any]:
-    """計算單一超市嘅優惠熱度流向（促銷 Tag → 關鍵字主題）及各關鍵字佔比與平均跌幅。"""
+    """計算單一超市嘅優惠熱度流向（促銷 Tag → 官方分類主題）及各分類佔比與平均跌幅。"""
     hot_items = [
         a
         for a in res.get("all_analyses", [])
@@ -86,13 +104,13 @@ def _build_store_heatmap(res: Dict[str, Any]) -> Dict[str, Any]:
     tag_discs: Dict[str, List[float]] = {}
     kw_counts: Counter = Counter()
     kw_discs: Dict[str, List[float]] = {}
-    kw_meta: Dict[str, Tuple[str, str]] = {}
+    kw_meta: Dict[str, str] = {}
     flow_counts: Counter = Counter()
     flow_discs: Dict[Tuple[str, str], List[float]] = {}
 
     for pa in hot_items:
-        kw_id, kw_label, kw_pat = _classify_keyword(pa)
-        kw_meta[kw_id] = (kw_label, kw_pat)
+        kw_id, kw_label = _classify_topic_by_category(pa.cat1, pa.cat2, pa.cat3)
+        kw_meta[kw_id] = kw_label
         disc = max(pa.offer_discount_pct, pa.beat_second_pct, pa.vs_hist_median_pct, 0.0)
 
         kw_counts[kw_id] += 1
@@ -141,7 +159,7 @@ def _build_store_heatmap(res: Dict[str, Any]) -> Dict[str, Any]:
             }
         )
 
-    # Top 8 熱門關鍵字（把「其他」放後）
+    # Top 8 熱門官方分類主題（把「其他」放後）
     ordered_kws = sorted(
         kw_counts.items(),
         key=lambda x: (x[0] == "other", -x[1]),
@@ -150,13 +168,12 @@ def _build_store_heatmap(res: Dict[str, Any]) -> Dict[str, Any]:
 
     kws_out: List[Dict[str, Any]] = []
     for kw_id, cnt in ordered_kws:
-        label, pat = kw_meta[kw_id]
+        label = kw_meta[kw_id]
         avg_d = sum(kw_discs[kw_id]) / len(kw_discs[kw_id]) if kw_discs.get(kw_id) else 0.0
         kws_out.append(
             {
                 "id": kw_id,
                 "label": label,
-                "regex": pat,
                 "count": cnt,
                 "share": round(cnt / max(1, hot_total) * 100.0, 1),
                 "avg_disc": round(avg_d, 1),
@@ -208,12 +225,14 @@ def _serialize_item(pa: Any, store_labels: Dict[str, str]) -> Dict[str, Any]:
         [sc, store_labels.get(sc, sc), round(p, 2)]
         for sc, p in (pa.all_store_prices or [])
     ]
+    topic_id, _ = _classify_topic_by_category(pa.cat1, pa.cat2, pa.cat3)
     return {
         "code": pa.code,
         "name": pa.display_name,
         "cat1": pa.cat1,
         "cat2": pa.cat2,
         "cat3": pa.cat3 or pa.cat2,
+        "topic": topic_id,
         "shelf_price": round(pa.shelf_price, 2),
         "effective_price": round(pa.effective_price, 2),
         "min_qty": min_qty,
@@ -250,8 +269,8 @@ def _build_compact_catalog(
     store_results: Dict[str, Dict[str, Any]],
 ) -> List[List[Any]]:
     """
-    建立去重壓縮嘅全店貨品索引，支援瀏覽器即時搜尋任何貨品（唔止 Top 35）。
-    每項格式：[code, name, cat1, cat3, unit_label, {store_code: [eff, shelf, min_qty, offer_zh, unit_price, hist_med, flags]}]
+    建立去重壓縮嘅全店貨品索引，支援瀏覽器「分類先行」搜尋任何貨品（唔止 Top 35）。
+    每項格式：[code, name, cat1, cat2, cat3, topic, unit_label, {store_code: [eff, shelf, min_qty, offer_zh, unit_price, hist_med, flags]}]
     flags bitmask: 1=is_hist_low, 2=is_fake_promo
     """
     merged: Dict[str, List[Any]] = {}
@@ -259,17 +278,20 @@ def _build_compact_catalog(
         for pa in res.get("all_analyses", []):
             entry = merged.get(pa.code)
             if entry is None:
+                topic_id, _ = _classify_topic_by_category(pa.cat1, pa.cat2, pa.cat3)
                 entry = [
                     pa.code,
                     pa.display_name,
                     pa.cat1,
+                    pa.cat2,
                     pa.cat3 or pa.cat2,
+                    topic_id,
                     pa.unit.display_label.replace("每", "") if pa.unit else "",
                     {},
                 ]
                 merged[pa.code] = entry
             flags = (1 if pa.is_hist_low else 0) | (2 if pa.is_fake_promo else 0)
-            entry[5][code] = [
+            entry[7][code] = [
                 round(pa.effective_price, 2),
                 round(pa.shelf_price, 2),
                 max(1, int(pa.offer.min_qty or 1)),
@@ -1159,9 +1181,10 @@ def render_static_html(payload: Dict[str, Any]) -> str:
     let currentStore = (savedStore && DATA.stores[savedStore]) ? savedStore : DATA.default_store;
     let currentTab = "overall";
     let searchQuery = "";
+    let searchCatOnly = false;
     let selectedCat = "";
     let sortMode = "default";
-    let activeKeyword = null; // {{ id, label, regex }}
+    let activeKeyword = null; // {{ id, label }}
 
     const prefs = JSON.parse(localStorage.getItem("hk_pw_prefs") || "{{}}");
     let onlySingleBuy = !!prefs.onlySingleBuy;
@@ -1196,7 +1219,7 @@ def render_static_html(payload: Dict[str, Any]) -> str:
     function buildAllStoreItems(storeCode) {{
       const out = [];
       for (const row of DATA.catalog) {{
-        const [code, name, cat1, cat3, unitLabel, storeMap] = row;
+        const [code, name, cat1, cat2, cat3, topic, unitLabel, storeMap] = row;
         const info = storeMap[storeCode];
         if (!info) continue;
         const [eff, shelf, minQty, offerText, unitPrice, histMed, flags] = info;
@@ -1212,7 +1235,7 @@ def render_static_html(payload: Dict[str, Any]) -> str:
         const maxSaving = Math.max(0, beatAmt, histMed ? (histMed - eff) : 0, shelf - eff);
 
         out.push({{
-          code, name, cat1, cat3,
+          code, name, cat1, cat2, cat3, topic,
           shelf_price: shelf,
           effective_price: eff,
           min_qty: minQty,
@@ -1551,15 +1574,67 @@ def render_static_html(payload: Dict[str, Any]) -> str:
         cats.map(c => `<option value="${{esc(c)}}" ${{c === selectedCat ? "selected" : ""}}>${{esc(c)}}</option>`).join("");
     }}
 
+    // 香港日常關鍵字 → 消委會官方分類別名（實現分類先行精準搜尋）
+    const SEARCH_CAT_ALIASES = [
+      ["廁紙", ["紙品", "衛生紙"]],
+      ["紙巾", ["紙品", "衛生紙", "面紙", "濕巾"]],
+      ["洗頭水", ["頭髮護理", "洗髮"]],
+      ["洗髮", ["頭髮護理", "洗髮"]],
+      ["沖涼", ["沐浴露", "皂液"]],
+      ["沐浴", ["沐浴露", "皂液"]],
+      ["牙膏", ["口腔護理", "牙膏"]],
+      ["衛生巾", ["女士衛生用品"]],
+      ["m巾", ["女士衛生用品"]],
+      ["食油", ["食用油", "煮食油"]],
+      ["橄欖油", ["食用油", "煮食油"]],
+      ["花生油", ["食用油", "煮食油"]],
+      ["零食", ["小食", "糖果"]],
+      ["薯片", ["小食"]],
+      ["曲奇", ["餅乾"]],
+      ["公仔麵", ["即食麵", "快熟粉"]],
+      ["意粉", ["非即食意式粉麵", "意粉"]],
+      ["鮮奶", ["牛奶"]],
+      ["豆奶", ["豆漿", "豆奶"]],
+      ["茶", ["咖啡 / 茶包", "茶"]],
+      ["咖啡", ["咖啡 / 茶包", "咖啡"]],
+      ["洗衣", ["洗衣用品"]],
+      ["洗潔精", ["清潔用品"]],
+      ["尿片", ["嬰兒用品", "紙尿片"]],
+      ["紅酒", ["酒類", "葡萄酒"]],
+      ["白酒", ["酒類", "葡萄酒"]],
+      ["啤酒", ["啤酒", "酒類"]],
+    ];
+
+    function getCategorySearchTier(item, q) {{
+      const c1 = (item.cat1 || "").toLowerCase();
+      const c2 = (item.cat2 || "").toLowerCase();
+      const c3 = (item.cat3 || "").toLowerCase();
+      const terms = [q];
+      for (const [alias, targets] of SEARCH_CAT_ALIASES) {{
+        if (q.includes(alias)) {{
+          for (const t of targets) terms.push(t.toLowerCase());
+        }}
+      }}
+      for (const t of terms) {{
+        if (c3.includes(t)) return 3;
+      }}
+      for (const t of terms) {{
+        if (c2.includes(t)) return 2;
+      }}
+      for (const t of terms) {{
+        if (c1.includes(t)) return 1;
+      }}
+      return 0;
+    }}
+
     function applyFiltersAndSort(rawItems) {{
       let items = rawItems.slice();
 
       if (selectedCat) {{
         items = items.filter(i => i.cat1 === selectedCat);
       }}
-      if (activeKeyword && activeKeyword.regex) {{
-        const reKw = new RegExp(activeKeyword.regex);
-        items = items.filter(i => reKw.test(`${{i.name || ""}} ${{i.cat2 || ""}} ${{i.cat3 || ""}}`));
+      if (activeKeyword && activeKeyword.id) {{
+        items = items.filter(i => i.topic === activeKeyword.id);
       }}
       if (onlySingleBuy) {{
         items = items.filter(i => (i.min_qty || 1) === 1);
@@ -1569,18 +1644,49 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       }}
       if (hideBabyPet) {{
         items = items.filter(i => {{
-          const txt = `${{i.cat1 || ""}} ${{i.cat3 || ""}} ${{i.name || ""}}`;
+          const txt = `${{i.cat1 || ""}} ${{i.cat2 || ""}} ${{i.cat3 || ""}} ${{i.name || ""}}`;
           return !/嬰兒|奶粉|尿片|寵物|貓糧|狗糧/.test(txt);
         }});
       }}
+
+      let catHitCount = 0;
+      let nameOnlyCount = 0;
       if (searchQuery) {{
         const q = searchQuery.toLowerCase();
-        items = items.filter(i =>
-          (i.name || "").toLowerCase().includes(q) ||
-          (i.offer_text || "").toLowerCase().includes(q) ||
-          (i.cat1 || "").toLowerCase().includes(q) ||
-          (i.cat3 || "").toLowerCase().includes(q)
-        );
+        const catHits = [];
+        const nameHits = [];
+        for (const it of items) {{
+          const tier = getCategorySearchTier(it, q);
+          const nameHit = (it.name || "").toLowerCase().includes(q) || (it.offer_text || "").toLowerCase().includes(q);
+          if (tier > 0) {{
+            catHits.push({{ it, tier }});
+          }} else if (nameHit) {{
+            nameHits.push(it);
+          }}
+        }}
+        catHitCount = catHits.length;
+        nameOnlyCount = nameHits.length;
+
+        const sortBucket = arr => {{
+          if (sortMode === "saving") arr.sort((a, b) => (b.max_saving || 0) - (a.max_saving || 0));
+          else if (sortMode === "discount") arr.sort((a, b) => (b.max_discount_pct || 0) - (a.max_discount_pct || 0));
+          else if (sortMode === "price_asc") arr.sort((a, b) => a.effective_price - b.effective_price);
+          else if (sortMode === "unit_asc") arr.sort((a, b) => (a.unit_price ?? 999999) - (b.unit_price ?? 999999));
+        }};
+
+        if (sortMode === "default") {{
+          catHits.sort((a, b) => b.tier - a.tier || (b.it.score || 0) - (a.it.score || 0));
+        }} else {{
+          const onlyIts = catHits.map(x => x.it);
+          sortBucket(onlyIts);
+          catHits.length = 0;
+          onlyIts.forEach(it => catHits.push({{ it, tier: 1 }}));
+        }}
+        sortBucket(nameHits);
+
+        const orderedCat = catHits.map(x => x.it);
+        items = (searchCatOnly && catHitCount > 0) ? orderedCat : orderedCat.concat(nameHits);
+        return {{ items, catHitCount, nameOnlyCount }};
       }}
 
       if (sortMode === "saving") {{
@@ -1593,7 +1699,7 @@ def render_static_html(payload: Dict[str, Any]) -> str:
         items.sort((a, b) => (a.unit_price ?? 999999) - (b.unit_price ?? 999999));
       }}
 
-      return items;
+      return {{ items, catHitCount, nameOnlyCount }};
     }}
 
     function toggleCartItem(item) {{
@@ -1623,23 +1729,45 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       const container = document.getElementById("cards-container");
       const hintEl = document.getElementById("search-hint");
       const rawItems = getItemsForTab(currentStore, currentTab);
-      const filtered = applyFiltersAndSort(rawItems);
+      const {{ items: filtered, catHitCount, nameOnlyCount }} = applyFiltersAndSort(rawItems);
 
       // 若喺「全店查價」未輸入關鍵字，先顯示頭 60 件避免 DOM 過重
-      const cap = (currentTab === "all" && !searchQuery && !selectedCat) ? 60 : 120;
+      const cap = (currentTab === "all" && !searchQuery && !selectedCat && !activeKeyword) ? 60 : 120;
       const items = filtered.slice(0, cap);
 
-      if (searchQuery && currentTab !== "all") {{
+      if (searchQuery) {{
         hintEl.style.display = "flex";
-        hintEl.innerHTML = `<span>喺目前分頁搵到 <b>${{filtered.length}}</b> 件符合「${{esc(searchQuery)}}」</span>
-          <button class="link-btn" id="btn-jump-all" type="button">改為搜尋【${{esc(st.label)}}】全店 ${{st.total}} 件貨品 →</button>`;
-        document.getElementById("btn-jump-all").onclick = () => {{
-          currentTab = "all";
-          selectedCat = "";
-          renderTabs(st);
-          renderCategorySelect(st);
-          renderCards(st);
-        }};
+        const parts = [];
+        if (catHitCount > 0) {{
+          parts.push(`📁 分類先行：<b>${{catHitCount}}</b> 件官方分類命中排最前` + (nameOnlyCount > 0 ? `（另 ${{nameOnlyCount}} 件品名含關鍵字）` : ""));
+        }} else {{
+          parts.push(`🔍 搵到 <b>${{filtered.length}}</b> 件品名符合「${{esc(searchQuery)}}」`);
+        }}
+        const actions = [];
+        if (catHitCount > 0 && nameOnlyCount > 0) {{
+          actions.push(`<button class="link-btn" id="btn-toggle-catonly" type="button">${{searchCatOnly ? "顯示全部相關結果" : "只睇分類精準結果"}}</button>`);
+        }}
+        if (currentTab !== "all") {{
+          actions.push(`<button class="link-btn" id="btn-jump-all" type="button">改搜【${{esc(st.label)}}】全店 ${{st.total}} 件 →</button>`);
+        }}
+        hintEl.innerHTML = `<span>${{parts.join("")}}</span><span style="display:flex;gap:12px;">${{actions.join("")}}</span>`;
+        const catBtn = document.getElementById("btn-toggle-catonly");
+        if (catBtn) {{
+          catBtn.onclick = () => {{
+            searchCatOnly = !searchCatOnly;
+            renderCards(st);
+          }};
+        }}
+        const jumpBtn = document.getElementById("btn-jump-all");
+        if (jumpBtn) {{
+          jumpBtn.onclick = () => {{
+            currentTab = "all";
+            selectedCat = "";
+            renderTabs(st);
+            renderCategorySelect(st);
+            renderCards(st);
+          }};
+        }}
       }} else if (currentTab === "all" && filtered.length > cap) {{
         hintEl.style.display = "flex";
         hintEl.innerHTML = `<span>共 ${{filtered.length}} 件貨品，現顯示首 ${{cap}} 件；輸入關鍵字或揀分類即可精準查價。</span>`;
@@ -1839,6 +1967,7 @@ def render_static_html(payload: Dict[str, Any]) -> str:
 
     document.getElementById("search-input").addEventListener("input", e => {{
       searchQuery = e.target.value.trim();
+      searchCatOnly = false;
       renderCards(DATA.stores[currentStore]);
     }});
     document.getElementById("cat-select").addEventListener("change", e => {{
