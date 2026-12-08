@@ -33,6 +33,77 @@ STORE_ACCENTS: Dict[str, str] = {
     "SASA": "#db2777",
 }
 
+STORE_PROMO_URLS: Dict[str, str] = {
+    "WELLCOME": "https://www.wellcome.com.hk/zh-hant/promotions",
+    "PARKNSHOP": "https://www.pns.hk/zh-hant/promotions",
+    "JASONS": "https://www.marketplacehk.com/zh-hant/promotions",
+    "AEON": "https://www.aeonstores.com.hk/promotion",
+    "MANNINGS": "https://www.mannings.com.hk/latest-offers",
+    "WATSONS": "https://www.watsons.com.hk/promotions",
+    "DCHFOOD": "https://www.dchfoodmart.com/",
+    "LUNGFUNG": "https://www.lungfung.hk/",
+    "SASA": "https://www.sasa.com.hk/",
+}
+
+
+def _promo_priority_and_icon(text: str, cnt: int) -> Tuple[float, str]:
+    """為即時推廣主題計權重同配圖示（優先展示跨多款貨品嘅大型買送、半價、折數及滿減活動）。"""
+    multi_bonus = 100.0 if cnt >= 2 else 0.0
+    if re.search(r"買\d+件?送\d+|第2件\$1", text):
+        return (multi_bonus + cnt * 2.5 + 80.0, "🎁")
+    if re.search(r"半價|50%折扣", text):
+        return (multi_bonus + cnt * 2.0 + 60.0, "⚡")
+    if re.search(r"折", text):
+        return (multi_bonus + cnt * 1.8 + 45.0, "🏷️")
+    if re.search(r"慳\s*\$", text):
+        m = re.search(r"慳\s*\$([\d.]+)", text)
+        amt = float(m.group(1)) if m else 0.0
+        return (multi_bonus + cnt * 1.5 + min(25.0, amt * 1.2), "💰")
+    return (multi_bonus + float(cnt), "🔥")
+
+
+def _build_store_promos(res: Dict[str, Any], store_code: str) -> Dict[str, Any]:
+    """從該超市當日所有實際優惠即時提煉最熱門推廣活動，供網頁最頂橫額展示。"""
+    offer_counter: Counter = Counter()
+    promo_product_count = 0
+    max_disc = 0.0
+
+    for pa in res.get("all_analyses", []):
+        raw = (pa.offer.raw_zh or "").strip()
+        if not raw:
+            continue
+        promo_product_count += 1
+        disc = max(pa.offer_discount_pct, pa.vs_hist_median_pct, 0.0)
+        if disc > max_disc:
+            max_disc = disc
+        for part in re.split(r"\s*/\s*", raw):
+            p = part.strip()
+            if p:
+                offer_counter[p] += 1
+
+    ranked = []
+    for txt, cnt in offer_counter.items():
+        prio, icon = _promo_priority_and_icon(txt, cnt)
+        # 簡化過長單一優惠字串作顯示，保留原始關鍵詞作搜尋
+        short_lbl = re.sub(r"\.00\b", "", txt)
+        short_lbl = re.sub(r"(\.\d)0\b", r"\1", short_lbl)
+        if len(short_lbl) > 18:
+            short_lbl = short_lbl[:17] + "…"
+        ranked.append((prio, cnt, icon, short_lbl, txt))
+
+    ranked.sort(key=lambda x: (-x[0], -x[1]))
+    campaigns = [
+        {"icon": icon, "label": short_lbl, "query": raw_txt, "count": cnt}
+        for _prio, cnt, icon, short_lbl, raw_txt in ranked[:7]
+    ]
+
+    return {
+        "offer_total": promo_product_count,
+        "max_disc_pct": round(max_disc),
+        "official_url": STORE_PROMO_URLS.get(store_code, ""),
+        "campaigns": campaigns,
+    }
+
 HEAT_TAG_DEFS: List[Tuple[str, str, str, str]] = [
     ("hist_low", "🔥 破歷史低價", "hist_low", "#ef4444"),
     ("unique", "🏆 獨市最平", "unique", "#10b981"),
@@ -327,6 +398,7 @@ def build_web_payload(
             "label": res["store_label"],
             "accent": STORE_ACCENTS.get(code, "#2563eb"),
             "total": res["total_products"],
+            "promos": _build_store_promos(res, code),
             "heat": _build_store_heatmap(res),
             "tabs": {
                 "overall": [_serialize_item(x, store_labels) for x in res["top_overall"][:max_per_tab]],
@@ -400,7 +472,101 @@ def render_static_html(payload: Dict[str, Any]) -> str:
     .wrap {{
       max-width: 1120px;
       margin: 0 auto;
-      padding: 16px 14px 96px;
+      padding: 14px 14px 96px;
+    }}
+    /* Top live supermarket promo banner */
+    .promo-banner {{
+      background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 13%, var(--surface)), var(--surface));
+      border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+      border-left: 5px solid var(--accent);
+      border-radius: var(--radius);
+      padding: 12px 15px;
+      box-shadow: var(--shadow);
+      margin-bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }}
+    .promo-top {{
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }}
+    .promo-heading {{
+      font-size: 0.9rem;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }}
+    .promo-stat {{
+      font-size: 0.76rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--accent);
+    }}
+    .promo-official {{
+      font-size: 0.78rem;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      background: var(--surface);
+      text-decoration: none;
+      white-space: nowrap;
+    }}
+    .promo-official:hover {{
+      background: var(--accent);
+      color: #fff;
+    }}
+    .promo-pills {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }}
+    .promo-pill {{
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: all 0.14s ease;
+    }}
+    .promo-pill:hover {{
+      border-color: var(--accent);
+      color: var(--accent);
+    }}
+    .promo-pill.active {{
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }}
+    .promo-pill .pcnt {{
+      opacity: 0.75;
+      font-size: 0.73rem;
+      margin-left: 3px;
+    }}
+    @media (max-width: 680px) {{
+      .promo-pills {{
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        padding-bottom: 2px;
+      }}
+      .promo-pills::-webkit-scrollbar {{ display: none; }}
     }}
     header {{
       background: var(--surface);
@@ -1427,6 +1593,8 @@ def render_static_html(payload: Dict[str, Any]) -> str:
 </head>
 <body>
   <div class="wrap">
+    <section class="promo-banner" id="promo-banner"></section>
+
     <header>
       <div class="hero-top">
         <div>
@@ -2058,8 +2226,65 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       }});
     }}
 
+    function renderPromoBanner(st) {{
+      const banner = document.getElementById("promo-banner");
+      const pr = st.promos;
+      if (!pr) {{
+        banner.style.display = "none";
+        return;
+      }}
+      banner.style.display = "flex";
+      const statTxt = pr.offer_total > 0
+        ? `共 ${{pr.offer_total}} 款優惠中` + (pr.max_disc_pct >= 15 ? ` · 最高減 ${{pr.max_disc_pct}}%` : "")
+        : "暫未見多買推廣，可睇下方單件低價";
+      const offLink = pr.official_url
+        ? `<a class="promo-official" href="${{pr.official_url}}" target="_blank" rel="noopener noreferrer">官網今期推廣／銀行優惠 ↗</a>`
+        : "";
+      const pillsHtml = (pr.campaigns && pr.campaigns.length)
+        ? `<div class="promo-pills">${{pr.campaigns.map(c => {{
+            const isAct = searchQuery && searchQuery.toLowerCase() === c.query.toLowerCase();
+            return `<button class="promo-pill ${{isAct ? "active" : ""}}" data-promo-q="${{esc(c.query)}}" type="button">${{c.icon}} ${{esc(c.label)}}<span class="pcnt">(${{c.count}})</span></button>`;
+          }}).join("")}}</div>`
+        : "";
+
+      banner.innerHTML = `
+        <div class="promo-top">
+          <div class="promo-heading">
+            <span>📣【${{esc(st.label)}}】即時最新推廣優惠</span>
+            <span class="promo-stat">${{statTxt}}</span>
+          </div>
+          ${{offLink}}
+        </div>
+        ${{pillsHtml}}
+      `;
+
+      banner.querySelectorAll("[data-promo-q]").forEach(btn => {{
+        btn.onclick = () => {{
+          const q = btn.dataset.promoQ;
+          const sInput = document.getElementById("search-input");
+          if (searchQuery && searchQuery.toLowerCase() === q.toLowerCase()) {{
+            searchQuery = "";
+            sInput.value = "";
+          }} else {{
+            searchQuery = q;
+            sInput.value = q;
+            currentTab = "all";
+            selectedCat = "";
+            activeKeyword = null;
+          }}
+          searchCatOnly = false;
+          renderAll();
+          const cardsEl = document.getElementById("cards-container");
+          if (searchQuery && cardsEl) {{
+            cardsEl.scrollIntoView({{ behavior: "smooth", block: "start" }});
+          }}
+        }};
+      }});
+    }}
+
     function renderHeader(st) {{
       document.documentElement.style.setProperty("--accent", st.accent);
+      renderPromoBanner(st);
       document.getElementById("page-title").textContent = `🛒【${{st.label}}】每日樓下超市必買精選`;
       document.getElementById("page-meta").textContent =
         `更新時間：${{DATA.generated_at}} ｜ 掃描 ${{st.total}} 件貨品`;
