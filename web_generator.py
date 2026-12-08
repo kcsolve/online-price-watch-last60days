@@ -830,6 +830,98 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       border-color: var(--accent);
       color: #fff;
     }}
+    .hktv-link {{
+      padding: 4px 8px;
+      border-radius: 7px;
+      border: 1px solid #65a30d;
+      background: rgba(101, 163, 13, 0.1);
+      color: #4d7c0f;
+      font-size: 0.74rem;
+      font-weight: 700;
+      text-decoration: none;
+      white-space: nowrap;
+      cursor: pointer;
+    }}
+    @media (prefers-color-scheme: dark) {{
+      .hktv-link {{
+        color: #a3e635;
+        border-color: #65a30d;
+      }}
+    }}
+    .hktv-link:hover {{
+      background: #65a30d;
+      color: #fff;
+    }}
+    .hktv-box {{
+      background: var(--surface-2);
+      border: 1px dashed #65a30d;
+      border-radius: 12px;
+      padding: 11px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }}
+    .hktv-step-row {{
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.83rem;
+    }}
+    .hktv-form {{
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+    }}
+    .hktv-form input {{
+      padding: 6px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 0.83rem;
+    }}
+    .hktv-preview {{
+      font-size: 0.82rem;
+      font-weight: 800;
+      color: #65a30d;
+      min-width: 110px;
+    }}
+    .cmp-row.hktv-custom {{
+      border: 1.5px solid #65a30d;
+      background: rgba(101, 163, 13, 0.09);
+    }}
+    .cmp-row.hktv-custom .cmp-brand-badge {{
+      border-color: #65a30d;
+      color: #4d7c0f;
+    }}
+    @media (prefers-color-scheme: dark) {{
+      .cmp-row.hktv-custom .cmp-brand-badge {{
+        color: #a3e635;
+      }}
+    }}
+    .card-hktv-btn {{
+      padding: 7px 10px;
+      border-radius: 9px;
+      border: 1px solid #65a30d;
+      background: rgba(101, 163, 13, 0.1);
+      color: #4d7c0f;
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-decoration: none;
+      white-space: nowrap;
+    }}
+    @media (prefers-color-scheme: dark) {{
+      .card-hktv-btn {{
+        color: #a3e635;
+      }}
+    }}
+    .card-hktv-btn:hover {{
+      background: #65a30d;
+      color: #fff;
+    }}
     @media (max-width: 680px) {{
       .cmp-row {{
         grid-template-columns: 26px minmax(0, 1fr);
@@ -1454,6 +1546,9 @@ def render_static_html(payload: Dict[str, Any]) -> str:
     let cmpScope = "all_stores"; // "all_stores" | "current_store"
     let cmpUnitFilter = "";
     let cmpBestPerBrand = false;
+    // 用戶手動輸入嘅 HKTVmall 原箱格價項目（按目前比價鍵分組，留存於 session）
+    let hktvEntries = []; // [{{ id, boardKey, unitLabel, name, price, qtyDesc, unitPrice }}]
+    let hktvDraftName = "";
 
     const prefs = JSON.parse(localStorage.getItem("hk_pw_prefs") || "{{}}");
     let onlySingleBuy = !!prefs.onlySingleBuy;
@@ -1484,6 +1579,36 @@ def render_static_html(payload: Dict[str, Any]) -> str:
     function fmtMoney(v) {{
       const s = Number(v).toFixed(1);
       return "$" + (s.endsWith(".0") ? s.slice(0, -2) : s);
+    }}
+
+    function buildHktvSearchUrl(rawKeyword, withCarton = true) {{
+      let kw = String(rawKeyword || "")
+        .replace(/\\([^)]*\\)/g, " ")
+        .replace(/\\d+(?:\\.\\d+)?\\s*(?:ml|l|g|gm|kg|毫升|公升|克|公斤|卷裝?|盒裝?|包裝?|片裝?|支|粒|隻|抽|張)/gi, " ")
+        .replace(/[xX×*\\/-]+/g, " ")
+        .replace(/\\s+/g, " ")
+        .trim();
+      if (withCarton && kw && !kw.includes("原箱")) {{
+        kw = kw + " 原箱";
+      }}
+      return "https://www.hktvmall.com/hktv/zh/search_a?keyword=" + encodeURIComponent(kw || "原箱");
+    }}
+
+    function getUnitInputMeta(unitLabel) {{
+      if (unitLabel === "100ml" || unitLabel === "100ml/g") {{
+        return {{ isPer100: true, singlePh: "單件 ml/g (例:750)", multPh: "箱內支/包數 (例:6)", unitWord: "ml/g" }};
+      }}
+      if (unitLabel === "100g") {{
+        return {{ isPer100: true, singlePh: "單件克數 g (例:200)", multPh: "箱內件數 (例:6)", unitWord: "g" }};
+      }}
+      if (unitLabel === "100抽") {{
+        return {{ isPer100: true, singlePh: "每包抽數 (例:150)", multPh: "箱內包數 (例:20)", unitWord: "抽" }};
+      }}
+      if (unitLabel === "100張") {{
+        return {{ isPer100: true, singlePh: "每包張數 (例:250)", multPh: "箱內包數 (例:12)", unitWord: "張" }};
+      }}
+      const u = unitLabel || "件";
+      return {{ isPer100: false, singlePh: `每條/包${{u}}數 (例:12)`, multPh: "箱內條/包數 (例:3)", unitWord: u }};
     }}
 
     function isRedundantBundleOffer(offerText, minQty) {{
@@ -2114,13 +2239,39 @@ def render_static_html(payload: Dict[str, Any]) -> str:
         }}
       }}
 
+      const boardKey = cmpCustomPair || activePreset.id;
+      const boardSearchLabel = cmpCustomPair
+        ? cmpCustomPair.split("||")[1]
+        : activePreset.label.replace(/^[^\\s]+\\s*/, "").replace(/\\s*\\([^)]*\\)/, "");
+      const activeHktvRows = hktvEntries
+        .filter(e => e.boardKey === boardKey && (!cmpUnitFilter || e.unitLabel === cmpUnitFilter))
+        .map(e => ({{
+          code: e.id,
+          brand: "📦 HKTVmall 原箱",
+          name: e.name,
+          cat3: boardSearchLabel,
+          unitLabel: e.unitLabel,
+          unitPrice: e.unitPrice,
+          storeCode: "HKTVMALL",
+          storeLabel: "HKTVmall",
+          effective_price: e.price,
+          shelf_price: e.price,
+          min_qty: 1,
+          bundle_total: e.price,
+          offer_text: `原箱 ${{e.qtyDesc}}`,
+          max_saving: 0,
+          isHktvCustom: true,
+        }}));
+
       let list = rawMatched
         .filter(r => !cmpUnitFilter || r.unitLabel === cmpUnitFilter)
+        .concat(activeHktvRows)
         .sort((a, b) => a.unitPrice - b.unitPrice || a.effective_price - b.effective_price);
 
       if (cmpBestPerBrand) {{
         const seenB = new Set();
         list = list.filter(r => {{
+          if (r.isHktvCustom) return true;
           const bk = (r.brand || "").toLowerCase();
           if (seenB.has(bk)) return false;
           seenB.add(bk);
@@ -2128,9 +2279,11 @@ def render_static_html(payload: Dict[str, Any]) -> str:
         }});
       }}
 
-      const sortedPrices = list.map(x => x.unitPrice);
+      const marketPrices = list.filter(x => !x.isHktvCustom).map(x => x.unitPrice);
+      const sortedPrices = marketPrices.length ? marketPrices : list.map(x => x.unitPrice);
       const medianP = sortedPrices.length ? sortedPrices[Math.floor(sortedPrices.length / 2)] : 0;
-      const maxP = sortedPrices.length ? sortedPrices[sortedPrices.length - 1] : 1;
+      const allPrices = list.map(x => x.unitPrice);
+      const maxP = allPrices.length ? Math.max(...allPrices) : 1;
 
       const groupsHtml = COMPARE_GROUPS.map(g => `
         <button class="cmp-grp-btn ${{!cmpCustomPair && g.id === cmpGroupId ? "active" : ""}}" data-grp="${{g.id}}" type="button">${{g.label}}</button>
@@ -2155,12 +2308,17 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       const rowsHtml = list.length ? list.map((it, idx) => {{
         const barW = Math.max(8, Math.round((it.unitPrice / Math.max(0.01, maxP)) * 100));
         const vsMed = medianP > 0 ? Math.round(((medianP - it.unitPrice) / medianP) * 100) : 0;
-        const barCol = idx === 0 ? "#059669" : (vsMed >= 10 ? "#0d9488" : (vsMed >= -10 ? "#d97706" : "#dc2626"));
-        const diffTxt = vsMed > 0 ? `平中位 ${{vsMed}}%` : (vsMed < 0 ? `貴中位 ${{Math.abs(vsMed)}}%` : "貼近中位");
+        const barCol = it.isHktvCustom ? "#65a30d" : (idx === 0 ? "#059669" : (vsMed >= 10 ? "#0d9488" : (vsMed >= -10 ? "#d97706" : "#dc2626")));
+        const diffTxt = vsMed > 0 ? `平超市中位 ${{vsMed}}%` : (vsMed < 0 ? `貴超市中位 ${{Math.abs(vsMed)}}%` : "貼近中位");
         const cartKey = `${{it.storeCode}}::${{it.code}}`;
         const inCart = !!cart[cartKey];
+        const rowCls = it.isHktvCustom ? "hktv-custom" : (idx === 0 ? "best" : "");
+        const hktvUrl = buildHktvSearchUrl(it.name, true);
+        const rightAction = it.isHktvCustom
+          ? `<button class="cmp-add-btn" data-hktv-rm="${{esc(it.code)}}" type="button">✕ 移除</button>`
+          : `<a class="hktv-link" href="${{hktvUrl}}" target="_blank" rel="noopener noreferrer" data-hktv-pick="${{esc(it.name)}}">查HKTV ↗</a>`;
         return `
-          <div class="cmp-row ${{idx === 0 ? "best" : ""}}">
+          <div class="cmp-row ${{rowCls}}">
             <div class="cmp-rank">${{idx === 0 ? "🥇" : "#" + (idx + 1)}}</div>
             <div class="cmp-main">
               <div class="cmp-name-line">
@@ -2175,14 +2333,18 @@ def render_static_html(payload: Dict[str, Any]) -> str:
             </div>
             <div class="cmp-right">
               <div class="cmp-unit-price">$${{it.unitPrice.toFixed(2)}}/${{esc(it.unitLabel)}}</div>
-              <div style="display:flex;gap:5px;align-items:center;">
+              <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
                 <span class="cmp-store-pill">${{esc(it.storeLabel)}}</span>
+                ${{rightAction}}
                 <button class="cmp-add-btn ${{inCart ? "added" : ""}}" data-cidx="${{idx}}" type="button">${{inCart ? "✓ 已加" : "+ 清單"}}</button>
               </div>
             </div>
           </div>
         `;
       }}).join("") : `<div class="empty">目前篩選條件下未有同單位可比貨品，試下切換「全港9店比拼」或清除搜尋。</div>`;
+
+      const uMeta = getUnitInputMeta(cmpUnitFilter);
+      const catHktvUrl = buildHktvSearchUrl(boardSearchLabel, true);
 
       container.innerHTML = `
         <div class="cmp-board">
@@ -2197,9 +2359,84 @@ def render_static_html(payload: Dict[str, Any]) -> str:
             </div>
             <div class="cmp-unit-group">${{unitPillsHtml}}</div>
           </div>
+          <div class="hktv-box">
+            <div class="hktv-step-row">
+              <span><strong>📦 HKTVmall 原箱格價：</strong>① 先去查原箱價 → ② 填價錢同數量即場插隊排入下表！</span>
+              <a class="hktv-link" href="${{catHktvUrl}}" target="_blank" rel="noopener noreferrer">① 去 HKTVmall 搜「${{esc(boardSearchLabel)}} 原箱」↗</a>
+            </div>
+            <div class="hktv-form">
+              <input id="hktv-name" type="text" value="${{esc(hktvDraftName)}}" placeholder="備註名（例：維達原箱）" style="width:155px;" />
+              <input id="hktv-price" type="number" step="0.1" min="0" placeholder="原箱價 $" style="width:95px;" />
+              <input id="hktv-single" type="number" step="any" min="0" placeholder="${{esc(uMeta.singlePh)}}" style="width:148px;" />
+              <span style="color:var(--muted);font-weight:700;">×</span>
+              <input id="hktv-mult" type="number" step="any" min="1" value="1" placeholder="${{esc(uMeta.multPh)}}" style="width:118px;" />
+              <span class="hktv-preview" id="hktv-preview"></span>
+              <button class="btn-primary" id="btn-hktv-add" type="button" style="padding:6px 12px;font-size:0.82rem;background:#65a30d;">② 加入比價</button>
+            </div>
+          </div>
           <div class="cmp-list">${{rowsHtml}}</div>
         </div>
       `;
+
+      const pIn = document.getElementById("hktv-price");
+      const sIn = document.getElementById("hktv-single");
+      const mIn = document.getElementById("hktv-mult");
+      const nIn = document.getElementById("hktv-name");
+      const prevEl = document.getElementById("hktv-preview");
+
+      function calcHktvUnit() {{
+        const p = parseFloat(pIn.value);
+        const s = parseFloat(sIn.value);
+        const m = parseFloat(mIn.value) || 1;
+        if (!(p > 0) || !(s > 0) || !(m > 0)) return null;
+        const totalRaw = s * m;
+        const qtyUnits = uMeta.isPer100 ? (totalRaw / 100.0) : totalRaw;
+        if (!(qtyUnits > 0)) return null;
+        const up = Math.round((p / qtyUnits) * 100) / 100;
+        const qtyDesc = m > 1 ? `${{s}}${{uMeta.unitWord}}×${{m}}` : `${{totalRaw}}${{uMeta.unitWord}}`;
+        return {{ p, up, qtyDesc }};
+      }}
+
+      function updateHktvPreview() {{
+        const r = calcHktvUnit();
+        prevEl.textContent = r ? `= $${{r.up.toFixed(2)}}/${{cmpUnitFilter || uMeta.unitWord}}` : "";
+      }}
+      pIn.addEventListener("input", updateHktvPreview);
+      sIn.addEventListener("input", updateHktvPreview);
+      mIn.addEventListener("input", updateHktvPreview);
+
+      document.getElementById("btn-hktv-add").onclick = () => {{
+        const r = calcHktvUnit();
+        if (!r) {{
+          prevEl.textContent = "請輸入價錢同數量";
+          return;
+        }}
+        const label = (nIn.value || "").trim() || `${{boardSearchLabel}} 原箱 (${{r.qtyDesc}})`;
+        hktvEntries.push({{
+          id: "hktv_" + Date.now(),
+          boardKey,
+          unitLabel: cmpUnitFilter || uMeta.unitWord,
+          name: label,
+          price: r.p,
+          qtyDesc: r.qtyDesc,
+          unitPrice: r.up,
+        }});
+        hktvDraftName = "";
+        renderCompareBoard(st);
+      }};
+
+      container.querySelectorAll("[data-hktv-pick]").forEach(a => {{
+        a.addEventListener("click", () => {{
+          hktvDraftName = a.dataset.hktvPick + " (原箱)";
+          if (nIn) nIn.value = hktvDraftName;
+        }});
+      }});
+      container.querySelectorAll("[data-hktv-rm]").forEach(btn => {{
+        btn.onclick = () => {{
+          hktvEntries = hktvEntries.filter(e => e.id !== btn.dataset.hktvRm);
+          renderCompareBoard(st);
+        }};
+      }});
 
       container.querySelectorAll("[data-grp]").forEach(btn => {{
         btn.onclick = () => {{
@@ -2410,6 +2647,7 @@ def render_static_html(payload: Dict[str, Any]) -> str:
               <button class="cart-btn ${{inCart ? "added" : ""}}" data-idx="${{idx}}" type="button">
                 ${{inCart ? "✓ 已加入掃貨清單" : "+ 加入掃貨清單"}}
               </button>
+              <a class="card-hktv-btn" href="${{buildHktvSearchUrl(item.name, true)}}" target="_blank" rel="noopener noreferrer">查HKTV原箱 ↗</a>
             </div>
           </article>
         `;
