@@ -34,13 +34,13 @@ STORE_ACCENTS: Dict[str, str] = {
 }
 
 STORE_PROMO_URLS: Dict[str, str] = {
-    "WELLCOME": "https://www.wellcome.com.hk/zh-hant/promotions",
-    "PARKNSHOP": "https://www.pns.hk/zh-hant/promotions",
-    "JASONS": "https://www.marketplacehk.com/zh-hant/promotions",
+    "WELLCOME": "https://www.wellcome.com.hk/",
+    "PARKNSHOP": "https://www.pns.hk/",
+    "JASONS": "https://www.marketplacehk.com/",
     "AEON": "https://www.aeonstores.com.hk/promotion",
     "MANNINGS": "https://www.mannings.com.hk/latest-offers",
-    "WATSONS": "https://www.watsons.com.hk/promotions",
-    "DCHFOOD": "https://www.dchfoodmart.com/",
+    "WATSONS": "https://www.watsons.com.hk/",
+    "DCHFOOD": "https://www.dchliving.com/",
     "LUNGFUNG": "https://www.lungfung.hk/",
     "SASA": "https://www.sasa.com.hk/",
 }
