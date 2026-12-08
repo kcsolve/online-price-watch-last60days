@@ -902,25 +902,21 @@ def render_static_html(payload: Dict[str, Any]) -> str:
         color: #a3e635;
       }}
     }}
-    .card-hktv-btn {{
-      padding: 7px 10px;
-      border-radius: 9px;
-      border: 1px solid #65a30d;
-      background: rgba(101, 163, 13, 0.1);
-      color: #4d7c0f;
-      font-size: 0.78rem;
-      font-weight: 700;
-      text-decoration: none;
-      white-space: nowrap;
+    .hktv-ceiling {{
+      font-size: 0.79rem;
+      color: var(--text);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 6px;
     }}
-    @media (prefers-color-scheme: dark) {{
-      .card-hktv-btn {{
-        color: #a3e635;
-      }}
-    }}
-    .card-hktv-btn:hover {{
-      background: #65a30d;
-      color: #fff;
+    .hktv-tip {{
+      color: var(--muted);
+      font-size: 0.75rem;
     }}
     @media (max-width: 680px) {{
       .cmp-row {{
@@ -1581,17 +1577,59 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       return "$" + (s.endsWith(".0") ? s.slice(0, -2) : s);
     }}
 
-    function buildHktvSearchUrl(rawKeyword, withCarton = true) {{
-      let kw = String(rawKeyword || "")
+    function buildHktvSearchUrl(coreQuery, withCarton = true) {{
+      let kw = String(coreQuery || "")
         .replace(/\\([^)]*\\)/g, " ")
-        .replace(/\\d+(?:\\.\\d+)?\\s*(?:ml|l|g|gm|kg|毫升|公升|克|公斤|卷裝?|盒裝?|包裝?|片裝?|支|粒|隻|抽|張)/gi, " ")
-        .replace(/[xX×*\\/-]+/g, " ")
+        .replace(/\\//g, " ")
         .replace(/\\s+/g, " ")
         .trim();
       if (withCarton && kw && !kw.includes("原箱")) {{
         kw = kw + " 原箱";
       }}
       return "https://www.hktvmall.com/hktv/zh/search_a?keyword=" + encodeURIComponent(kw || "原箱");
+    }}
+
+    function shortCategoryTerm(boardLabel) {{
+      // 取第一個核心品類詞，避免「粟米片／脆片」帶斜線影響 HKTVmall 搜尋命中率
+      return String(boardLabel || "").split(/[／/]/)[0].trim();
+    }}
+
+    function buildCartonCeilingHint(bestPrice, unitLabel, boardLabel) {{
+      if (!(bestPrice > 0) || !unitLabel) return "";
+      const bl = boardLabel || "";
+      let refs = [];
+      if (unitLabel === "卷") {{
+        refs = bl.includes("廚房") ? [["12卷", 12], ["24卷", 24]] : [["27卷", 27], ["36卷", 36]];
+      }} else if (unitLabel === "100抽") {{
+        refs = [["150抽×20包", 30], ["120抽×30包", 36]];
+      }} else if (unitLabel === "100張") {{
+        refs = [["250張×16包", 40], ["250張×20包", 50]];
+      }} else if (unitLabel === "100ml" || unitLabel === "100ml/g") {{
+        if (/汽水|啤酒|水|豆奶|鮮奶|保鮮奶|飲品/.test(bl)) {{
+          refs = [["330ml×24罐", 79.2], ["250ml×24盒", 60]];
+        }} else if (/食油/.test(bl)) {{
+          refs = [["900ml×6支", 54], ["1L×6支", 60]];
+        }} else {{
+          refs = [["750ml×6支", 45], ["1L×6支", 60]];
+        }}
+      }} else if (unitLabel === "100g") {{
+        if (/白米/.test(bl)) {{
+          refs = [["5kg×2袋", 100], ["8kg×2袋", 160]];
+        }} else {{
+          refs = [["200g×6件", 12], ["500g×6件", 30]];
+        }}
+      }} else if (unitLabel === "片") {{
+        refs = [["100片", 100], ["200片", 200]];
+      }} else if (unitLabel === "個") {{
+        refs = [["100粒", 100], ["150粒", 150]];
+      }} else if (unitLabel === "隻") {{
+        refs = [["30隻", 30]];
+      }} else if (unitLabel === "盒") {{
+        refs = [["15盒", 15], ["20盒", 20]];
+      }}
+      if (!refs.length) return "";
+      const refStr = refs.map(([lbl, mult]) => `<b>${{lbl}} ≤ $${{(bestPrice * mult).toFixed(1)}}</b>`).join(" ｜ ");
+      return `🎯 <b>原箱封頂價</b>（超市最平 $${{bestPrice.toFixed(2)}}/${{esc(unitLabel)}}）：${{refStr}}`;
     }}
 
     function getUnitInputMeta(unitLabel) {{
@@ -2305,6 +2343,10 @@ def render_static_html(payload: Dict[str, Any]) -> str:
         ? unitKeys.map(u => `<button class="chip ${{u === cmpUnitFilter ? "on" : ""}}" data-u="${{esc(u)}}" type="button">按每${{esc(u)}} (${{unitCounts[u]}})</button>`).join("")
         : (cmpUnitFilter ? `<span style="font-size:0.8rem;color:var(--muted);font-weight:700;">比較標準：每${{esc(cmpUnitFilter)}}（共 ${{list.length}} 款）</span>` : "");
 
+      const coreCatTerm = shortCategoryTerm(boardSearchLabel);
+      const bestMarketPrice = marketPrices.length ? Math.min(...marketPrices) : 0;
+      const ceilingHtml = buildCartonCeilingHint(bestMarketPrice, cmpUnitFilter, boardSearchLabel);
+
       const rowsHtml = list.length ? list.map((it, idx) => {{
         const barW = Math.max(8, Math.round((it.unitPrice / Math.max(0.01, maxP)) * 100));
         const vsMed = medianP > 0 ? Math.round(((medianP - it.unitPrice) / medianP) * 100) : 0;
@@ -2313,10 +2355,11 @@ def render_static_html(payload: Dict[str, Any]) -> str:
         const cartKey = `${{it.storeCode}}::${{it.code}}`;
         const inCart = !!cart[cartKey];
         const rowCls = it.isHktvCustom ? "hktv-custom" : (idx === 0 ? "best" : "");
-        const hktvUrl = buildHktvSearchUrl(it.name, true);
+        // 精準短詞：品牌 + 核心品類 + 原箱（比用消委會長貨名命中率高得多）
+        const hktvUrl = buildHktvSearchUrl(`${{it.brand}} ${{coreCatTerm}}`, true);
         const rightAction = it.isHktvCustom
           ? `<button class="cmp-add-btn" data-hktv-rm="${{esc(it.code)}}" type="button">✕ 移除</button>`
-          : `<a class="hktv-link" href="${{hktvUrl}}" target="_blank" rel="noopener noreferrer" data-hktv-pick="${{esc(it.name)}}">查HKTV ↗</a>`;
+          : `<a class="hktv-link" href="${{hktvUrl}}" target="_blank" rel="noopener noreferrer" data-hktv-pick="${{esc(it.brand + " " + coreCatTerm)}}">查原箱 ↗</a>`;
         return `
           <div class="cmp-row ${{rowCls}}">
             <div class="cmp-rank">${{idx === 0 ? "🥇" : "#" + (idx + 1)}}</div>
@@ -2344,7 +2387,7 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       }}).join("") : `<div class="empty">目前篩選條件下未有同單位可比貨品，試下切換「全港9店比拼」或清除搜尋。</div>`;
 
       const uMeta = getUnitInputMeta(cmpUnitFilter);
-      const catHktvUrl = buildHktvSearchUrl(boardSearchLabel, true);
+      const catHktvUrl = buildHktvSearchUrl(coreCatTerm, true);
 
       container.innerHTML = `
         <div class="cmp-board">
@@ -2361,9 +2404,10 @@ def render_static_html(payload: Dict[str, Any]) -> str:
           </div>
           <div class="hktv-box">
             <div class="hktv-step-row">
-              <span><strong>📦 HKTVmall 原箱格價：</strong>① 先去查原箱價 → ② 填價錢同數量即場插隊排入下表！</span>
-              <a class="hktv-link" href="${{catHktvUrl}}" target="_blank" rel="noopener noreferrer">① 去 HKTVmall 搜「${{esc(boardSearchLabel)}} 原箱」↗</a>
+              <span><strong>📦 HKTVmall 原箱格價：</strong>① 查原箱價（亦可點下方牌子「查原箱 ↗」）→ ② 填價錢數量即場插隊！</span>
+              <a class="hktv-link" href="${{catHktvUrl}}" target="_blank" rel="noopener noreferrer">① 搜「${{esc(coreCatTerm)}} 原箱」↗</a>
             </div>
+            ${{ceilingHtml ? `<div class="hktv-ceiling"><span>${{ceilingHtml}}</span><span class="hktv-tip">💡 開頁後勾「HKTVmall 派送」＋排「銷量最高」最準</span></div>` : ""}}
             <div class="hktv-form">
               <input id="hktv-name" type="text" value="${{esc(hktvDraftName)}}" placeholder="備註名（例：維達原箱）" style="width:155px;" />
               <input id="hktv-price" type="number" step="0.1" min="0" placeholder="原箱價 $" style="width:95px;" />
@@ -2647,7 +2691,6 @@ def render_static_html(payload: Dict[str, Any]) -> str:
               <button class="cart-btn ${{inCart ? "added" : ""}}" data-idx="${{idx}}" type="button">
                 ${{inCart ? "✓ 已加入掃貨清單" : "+ 加入掃貨清單"}}
               </button>
-              <a class="card-hktv-btn" href="${{buildHktvSearchUrl(item.name, true)}}" target="_blank" rel="noopener noreferrer">查HKTV原箱 ↗</a>
             </div>
           </article>
         `;
