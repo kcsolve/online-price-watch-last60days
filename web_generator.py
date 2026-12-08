@@ -918,7 +918,78 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       color: var(--muted);
       font-size: 0.75rem;
     }}
+    .brand-jump-box {{
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }}
+    .brand-jump-head {{
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.79rem;
+      color: var(--muted);
+    }}
+    .brand-jump-pills {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }}
+    .brand-jump-btn {{
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: all 0.14s ease;
+    }}
+    .brand-jump-btn:hover {{
+      border-color: var(--accent);
+      color: var(--accent);
+    }}
+    .brand-jump-btn.active {{
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }}
+    .brand-jump-btn .rk {{
+      opacity: 0.75;
+      font-size: 0.73rem;
+      margin-left: 3px;
+    }}
+    @keyframes cmpFlash {{
+      0% {{ box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.7); transform: scale(1.015); }}
+      50% {{ box-shadow: 0 0 0 7px rgba(37, 99, 235, 0.18); transform: scale(1.005); }}
+      100% {{ box-shadow: 0 0 0 2px var(--accent); transform: scale(1); }}
+    }}
+    .cmp-row.brand-hl {{
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent);
+      background: rgba(37, 99, 235, 0.08);
+    }}
+    .cmp-row.brand-flash {{
+      animation: cmpFlash 0.75s ease;
+    }}
     @media (max-width: 680px) {{
+      .brand-jump-pills {{
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        padding-bottom: 2px;
+      }}
+      .brand-jump-pills::-webkit-scrollbar {{ display: none; }}
       .cmp-row {{
         grid-template-columns: 26px minmax(0, 1fr);
       }}
@@ -2347,6 +2418,36 @@ def render_static_html(payload: Dict[str, Any]) -> str:
       const bestMarketPrice = marketPrices.length ? Math.min(...marketPrices) : 0;
       const ceilingHtml = buildCartonCeilingHint(bestMarketPrice, cmpUnitFilter, boardSearchLabel);
 
+      // 整理每個牌子嘅最高排名，建立「⚡ 心水牌子快閃跳轉」列
+      const brandRanks = [];
+      const seenJumpBrand = new Set();
+      for (let i = 0; i < list.length; i++) {{
+        const it = list[i];
+        if (it.isHktvCustom) continue;
+        const bk = (it.brand || "").trim();
+        if (!bk || seenJumpBrand.has(bk.toLowerCase())) continue;
+        seenJumpBrand.add(bk.toLowerCase());
+        brandRanks.push({{
+          brand: bk,
+          brandKey: bk.toLowerCase(),
+          rank: i + 1,
+          unitPrice: it.unitPrice,
+          storeLabel: it.storeLabel,
+          firstIdx: i,
+        }});
+      }}
+      const brandJumpHtml = brandRanks.length >= 2 ? `
+        <div class="brand-jump-box">
+          <div class="brand-jump-head">
+            <span><strong>⚡ 牌子快閃定位</strong>（共 ${{brandRanks.length}} 個牌子，點擊即跳去現時排名）</span>
+            <span id="brand-jump-status"></span>
+          </div>
+          <div class="brand-jump-pills">
+            ${{brandRanks.map(b => `<button class="brand-jump-btn" data-jump-brand="${{esc(b.brandKey)}}" type="button">${{esc(b.brand)}}<span class="rk">#${{b.rank}}</span></button>`).join("")}}
+          </div>
+        </div>
+      ` : "";
+
       const rowsHtml = list.length ? list.map((it, idx) => {{
         const barW = Math.max(8, Math.round((it.unitPrice / Math.max(0.01, maxP)) * 100));
         const vsMed = medianP > 0 ? Math.round(((medianP - it.unitPrice) / medianP) * 100) : 0;
@@ -2355,13 +2456,14 @@ def render_static_html(payload: Dict[str, Any]) -> str:
         const cartKey = `${{it.storeCode}}::${{it.code}}`;
         const inCart = !!cart[cartKey];
         const rowCls = it.isHktvCustom ? "hktv-custom" : (idx === 0 ? "best" : "");
+        const bKeyAttr = (it.brand || "").trim().toLowerCase();
         // 精準短詞：品牌 + 核心品類 + 原箱（比用消委會長貨名命中率高得多）
         const hktvUrl = buildHktvSearchUrl(`${{it.brand}} ${{coreCatTerm}}`, true);
         const rightAction = it.isHktvCustom
           ? `<button class="cmp-add-btn" data-hktv-rm="${{esc(it.code)}}" type="button">✕ 移除</button>`
           : `<a class="hktv-link" href="${{hktvUrl}}" target="_blank" rel="noopener noreferrer" data-hktv-pick="${{esc(it.brand + " " + coreCatTerm)}}">查原箱 ↗</a>`;
         return `
-          <div class="cmp-row ${{rowCls}}">
+          <div class="cmp-row ${{rowCls}}" data-row-brand="${{esc(bKeyAttr)}}" id="cmp-row-${{idx}}">
             <div class="cmp-rank">${{idx === 0 ? "🥇" : "#" + (idx + 1)}}</div>
             <div class="cmp-main">
               <div class="cmp-name-line">
@@ -2418,9 +2520,54 @@ def render_static_html(payload: Dict[str, Any]) -> str:
               <button class="btn-primary" id="btn-hktv-add" type="button" style="padding:6px 12px;font-size:0.82rem;background:#65a30d;">② 加入比價</button>
             </div>
           </div>
+          ${{brandJumpHtml}}
           <div class="cmp-list">${{rowsHtml}}</div>
         </div>
       `;
+
+      // 牌子快閃定位事件：高亮該牌子所有行 + 平滑捲動到最佳排名 + 閃動提示
+      let activeJumpBrand = "";
+      const jumpStatusEl = document.getElementById("brand-jump-status");
+      const brandRankMap = Object.fromEntries(brandRanks.map(b => [b.brandKey, b]));
+      container.querySelectorAll("[data-jump-brand]").forEach(btn => {{
+        btn.onclick = () => {{
+          const bk = btn.dataset.jumpBrand;
+          const same = activeJumpBrand === bk;
+          activeJumpBrand = same ? "" : bk;
+
+          container.querySelectorAll("[data-jump-brand]").forEach(b =>
+            b.classList.toggle("active", b.dataset.jumpBrand === activeJumpBrand)
+          );
+          container.querySelectorAll(".cmp-row").forEach(r => {{
+            r.classList.remove("brand-hl", "brand-flash");
+          }});
+
+          if (!activeJumpBrand) {{
+            if (jumpStatusEl) jumpStatusEl.textContent = "";
+            return;
+          }}
+
+          const info = brandRankMap[activeJumpBrand];
+          const matchedRows = [...container.querySelectorAll(".cmp-row")].filter(
+            r => r.dataset.rowBrand === activeJumpBrand
+          );
+          matchedRows.forEach(r => {{
+            r.classList.add("brand-hl");
+            void r.offsetWidth;
+            r.classList.add("brand-flash");
+          }});
+          if (matchedRows.length) {{
+            matchedRows[0].scrollIntoView({{ behavior: "smooth", block: "center" }});
+          }}
+          if (jumpStatusEl && info) {{
+            const vsTop = bestMarketPrice > 0
+              ? Math.round(((info.unitPrice - bestMarketPrice) / bestMarketPrice) * 100)
+              : 0;
+            const gapTxt = info.rank === 1 ? "🥇 現時全場第 1 名！" : `比第 1 名貴 ${{vsTop}}%`;
+            jumpStatusEl.innerHTML = `<strong style="color:var(--accent);">${{esc(info.brand)}}</strong>：現排 <b>#${{info.rank}}</b>（$${{info.unitPrice.toFixed(2)}}/${{esc(cmpUnitFilter)}} · ${{esc(info.storeLabel)}}，${{gapTxt}}）`;
+          }}
+        }};
+      }});
 
       const pIn = document.getElementById("hktv-price");
       const sIn = document.getElementById("hktv-single");
